@@ -28,6 +28,7 @@ void zu4_desktop_journal_set_conversation(Person *talker,
                                           bool canJoin);
 void zu4_desktop_journal_clear_conversation(void);
 void zu4_desktop_journal_notify_location(void);
+void zu4_desktop_observe_karma(int karmaAction);
 
 /* Live message log & active conversation lifecycle (NPCs and Vendors). */
 void zu4_desktop_log_message(const char *text);
@@ -93,7 +94,7 @@ typedef struct Zu4DesktopKnownWord {
 
 typedef struct Zu4DesktopLogEntry {
     uint64_t id;
-    int kind; /* 0 = normal message, 1 = conversation summary */
+    int kind; /* 0 = normal, 1 = conversation summary, 2 = virtue positive, 3 = virtue lapse */
     const char *text;
 } Zu4DesktopLogEntry;
 
@@ -136,6 +137,10 @@ int zu4_desktop_conv_turn_at(int index, Zu4DesktopConvTurn *out);
 int zu4_desktop_world_location(char *buffer, int capacity);
 int zu4_desktop_global_topic_hints_enabled(void);
 void zu4_desktop_set_global_topic_hints(int enabled);
+int zu4_desktop_conscience_notes_enabled(void);
+void zu4_desktop_set_conscience_notes(int enabled);
+const char *zu4_desktop_input_buffer(void);
+void zu4_desktop_set_input_buffer(const char *text);
 void zu4_desktop_submit_topic(const char *keyword);
 void zu4_desktop_submit_choice(const char *keyStr);
 

@@ -15,6 +15,7 @@
 #include "save_validation.h"
 #ifdef ZU4_MACOS
 #include "desktop_journal.h"
+#include "macos_host.h"
 #endif
 #if defined(ZU4_IOS) || defined(ZU4_WEB)
 #include "mobile_adjacent_action.h"
@@ -4186,6 +4187,12 @@ bool GameController::keyPressed(int key) {
             break;
 
         case 'm':
+#ifdef ZU4_MACOS
+            if (!zu4_macos_is_classic_layout()) {
+                zu4_macos_open_spellbook();
+                break;
+            }
+#endif
             mixReagents();
             break;
 
@@ -6474,7 +6481,17 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #elif defined(ZU4_IOS)
                 mobileTranscript += "\n" + prompt;
 #elif defined(ZU4_MACOS)
-                zu4_desktop_conv_set_prompt_hint(prompt);
+                if (conv.state == Conversation::ASK || conv.state == Conversation::ASKYESNO) {
+                    std::string qText = prompt;
+                    size_t ysPos = qText.rfind("You say:");
+                    if (ysPos != std::string::npos) {
+                        qText.erase(ysPos);
+                    }
+                    zu4_desktop_conv_append_turn(false, qText);
+                    zu4_desktop_conv_set_prompt_hint("");
+                } else {
+                    zu4_desktop_conv_set_prompt_hint(prompt);
+                }
 #else
                 webTranscript += "\n" + prompt;
 #endif

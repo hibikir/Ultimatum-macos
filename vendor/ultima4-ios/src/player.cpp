@@ -13,6 +13,9 @@
 #include "sound.h"
 #include "tilemap.h"
 #include "utils.h"
+#ifdef ZU4_MACOS
+#include "desktop_journal.h"
+#endif
 
 static std::string hittile, misstile;
 
@@ -850,6 +853,9 @@ void Party::adjustKarma(KarmaAction action) {
         }
         else saveGame->karma[v] = newKarma[v];
     }
+#ifdef ZU4_MACOS
+    zu4_desktop_observe_karma((int)action);
+#endif
 }
 
 /**

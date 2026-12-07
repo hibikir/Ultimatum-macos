@@ -119,6 +119,9 @@ public:
     ReadStringController(int maxlen, int screenX, int screenY, const std::string &accepted_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 \n\r\010");
     ReadStringController(int maxlen, TextView *view, const std::string &accepted_chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890 \n\r\010");
     virtual bool keyPressed(int key);
+    const std::string &getBuffer() const { return value; }
+    void setBuffer(const std::string &text);
+    void submitBuffer(const std::string &text);
 
     static std::string get(int maxlen, int screenX, int screenY, EventHandler *eh = NULL);
     static std::string get(int maxlen, TextView *view, EventHandler *eh = NULL);

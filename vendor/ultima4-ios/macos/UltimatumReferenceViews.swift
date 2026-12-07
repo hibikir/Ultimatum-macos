@@ -23,6 +23,7 @@ struct SpellbookEntry: Identifiable, Equatable {
     let summary: String
     let mixedCount: Int
     let canMixNow: Bool
+    let maxMixCount: Int
 }
 
 let kMoongateTownNames: [String] = [
@@ -80,6 +81,7 @@ final class UltimatumReferenceModel: ObservableObject {
     @Published var landmarks: [AtlasLandmarkItem] = []
 
     @Published var spells: [SpellbookEntry] = []
+    @Published var canMixInCurrentMode: Bool = false
 
     private init() {
         refresh()
@@ -180,11 +182,19 @@ final class UltimatumReferenceModel: ObservableObject {
                     contextLabel: refCString(sp.contextLabel),
                     summary: refCString(sp.summary),
                     mixedCount: Int(sp.mixedCount),
-                    canMixNow: sp.canMixNow != 0
+                    canMixNow: sp.canMixNow != 0,
+                    maxMixCount: Int(sp.maxMixCount)
                 ))
             }
         }
         spells = loadedSpells
+        canMixInCurrentMode = zu4_desktop_can_mix_now() != 0
+    }
+
+    func mixSpell(_ spellId: Int, count: Int) {
+        _ = zu4_desktop_mix_spell(Int32(spellId), Int32(count))
+        refresh()
+        UltimatumUiStateModel.shared.refresh()
     }
 
     var nearestMoongatePhase: Int {
@@ -693,15 +703,11 @@ struct UltimatumSpellbookView: View {
                     .font(.headline)
                 Spacer()
                 if uiModel.hasGame {
-                    Button {
-                        uiModel.triggerChar(Int8(UnicodeScalar("m").value))
-                    } label: {
-                        Label("Mix (M)", systemImage: "flask")
-                            .font(.caption)
+                    if !refModel.canMixInCurrentMode {
+                        Text("No mixing in combat")
+                            .font(.caption2)
+                            .foregroundStyle(.orange)
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-
                     Button {
                         uiModel.triggerChar(Int8(UnicodeScalar("c").value))
                     } label: {
@@ -845,6 +851,22 @@ struct UltimatumSpellbookView: View {
                             .background(owned ? Color.green.opacity(0.16) : Color.red.opacity(0.14))
                             .foregroundStyle(owned ? .green : .red)
                             .clipShape(Capsule())
+                    }
+                }
+                Spacer(minLength: 4)
+                if refModel.canMixInCurrentMode && sp.canMixNow {
+                    Button("Mix +1") {
+                        refModel.mixSpell(sp.id, count: 1)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.mini)
+
+                    if sp.maxMixCount >= 5 {
+                        Button("+5") {
+                            refModel.mixSpell(sp.id, count: 5)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.mini)
                     }
                 }
             }

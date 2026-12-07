@@ -36,6 +36,7 @@
 #include "player.h"
 #include "portal.h"
 #include "savegame.h"
+#include "screen.h"
 #include "spell.h"
 #include "stats.h"
 #include "textview.h"
@@ -568,7 +569,9 @@ void zu4_desktop_handle_mouse_motion(int gx, int gy) {
             }
         } else if (auto *mc = dynamic_cast<MenuController *>(ctrl)) {
             if (MenuItem *item = hitTestMenuController(mc, gx, gy)) {
-                nextHover = stripControlChars(item->getText()) + " — Click to activate";
+                bool isReag = dynamic_cast<ReagentsMenuController *>(mc) != NULL;
+                nextHover = stripControlChars(item->getText()) +
+                            (isReag ? " — Click to toggle (Enter to confirm)" : " — Click to activate");
                 nextClickable = 1;
             }
         } else if (auto *rc = dynamic_cast<ReadChoiceController *>(ctrl)) {
@@ -645,7 +648,11 @@ void zu4_desktop_handle_mouse_click(int gx, int gy, int rightButton) {
         if (MenuItem *item = hitTestMenuController(mc, gx, gy)) {
             Menu *menu = mc->getMenu();
             menu->setCurrent(item->getId());
-            pushSdlKey(rightButton ? SDLK_LEFT : SDLK_RETURN);
+            if (dynamic_cast<ReagentsMenuController *>(mc) != NULL) {
+                pushSdlKey(SDLK_SPACE);
+            } else {
+                pushSdlKey(rightButton ? SDLK_LEFT : SDLK_RETURN);
+            }
             zu4_desktop_ui_tick();
         }
         return;
@@ -1177,16 +1184,79 @@ int zu4_desktop_get_spell_info(int index, Zu4DesktopSpellInfo *out) {
 
     if (c && c->saveGame) {
         out->mixedCount = c->saveGame->mixtures[index];
-        bool canMix = true;
+        int room = 99 - out->mixedCount;
+        int maxByReag = room > 0 ? room : 0;
         for (int r = 0; r < REAG_MAX; ++r) {
-            if ((out->reagentsMask & (1u << r)) && c->saveGame->reagents[r] <= 0) {
-                canMix = false;
-                break;
+            if (out->reagentsMask & (1u << r)) {
+                if (c->saveGame->reagents[r] < maxByReag) {
+                    maxByReag = c->saveGame->reagents[r];
+                }
             }
         }
-        out->canMixNow = canMix ? 1 : 0;
+        out->maxMixCount = maxByReag;
+        out->canMixNow = (maxByReag > 0) ? 1 : 0;
     }
     return 1;
+}
+
+int zu4_desktop_can_mix_now(void) {
+    if (!game || !c || !c->saveGame || !c->location) return 0;
+    if (c->location->context & CTX_COMBAT) return 0;
+    return 1;
+}
+
+int zu4_desktop_mix_spell(int spellIndex, int count) {
+    if (!zu4_desktop_can_mix_now()) return 0;
+    if (spellIndex < 0 || spellIndex >= SPELL_MAX || count <= 0) return 0;
+    const Spell *sp = getSpell(spellIndex);
+    if (!sp) return 0;
+
+    int room = 99 - c->saveGame->mixtures[spellIndex];
+    if (room <= 0) return 0;
+    int maxByReag = room;
+    for (int r = 0; r < REAG_MAX; ++r) {
+        if (sp->components & (1 << r)) {
+            if (c->saveGame->reagents[r] < maxByReag) {
+                maxByReag = c->saveGame->reagents[r];
+            }
+        }
+    }
+    int actual = std::min(count, maxByReag);
+    if (actual <= 0) return 0;
+
+    Ingredients ing;
+    for (int r = 0; r < REAG_MAX; ++r) {
+        if (sp->components & (1 << r)) {
+            if (!ing.addReagent((Reagent)r)) {
+                ing.revert();
+                return 0;
+            }
+        }
+    }
+    if (!ing.checkMultiple(actual)) {
+        ing.revert();
+        return 0;
+    }
+
+    if (!spellMix((unsigned int)spellIndex, &ing)) {
+        return 0;
+    }
+    if (actual > 1) {
+        ing.multiply(actual);
+        for (int i = 0; i < actual - 1; ++i) {
+            spellMix((unsigned int)spellIndex, &ing);
+        }
+    }
+
+    screenMessage("Mixed %d x %s!\n", actual, sp->name ? sp->name : "spell");
+    if (c->party) {
+        c->party->notifyOfChange();
+    }
+    zu4_desktop_ui_tick();
+#ifdef ZU4_MACOS
+    zu4_macos_ui_notify_changed();
+#endif
+    return actual;
 }
 
 const char *zu4_desktop_reagent_name(int index) {

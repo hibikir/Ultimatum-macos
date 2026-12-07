@@ -9,6 +9,12 @@ struct CodexClueItem: Identifiable, Equatable {
     let text: String
 }
 
+struct CodexDeedItem: Identifiable, Equatable {
+    var id: String { "\(isPositive)::\(text)" }
+    let isPositive: Bool
+    let text: String
+}
+
 struct CodexVirtueItem: Identifiable, Equatable {
     let id: Int
     let name: String
@@ -17,11 +23,14 @@ struct CodexVirtueItem: Identifiable, Equatable {
     let stoneName: String
     let mantra: String
     let mantraSource: String
+    let hawkwindNote: String
+    let readyForShrine: Bool
     let hasRune: Bool
     let hasStone: Bool
     let isAvatar: Bool
     let hasCompanion: Bool
     let clues: [CodexClueItem]
+    let deeds: [CodexDeedItem]
 }
 
 struct CodexQuestItem: Identifiable, Equatable {
@@ -294,6 +303,14 @@ struct UltimatumCodexView: View {
                                 Image(systemName: "crown.fill")
                                     .font(.caption2)
                                     .foregroundStyle(.yellow)
+                            } else if v.readyForShrine {
+                                Text("Shrine Ready")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 1)
+                                    .background(Color.yellow.opacity(0.22))
+                                    .foregroundStyle(.yellow)
+                                    .clipShape(Capsule())
                             }
                         }
                         Text(v.companion.isEmpty ? v.town : "\(v.town) · \(v.companion)")
@@ -343,6 +360,53 @@ struct UltimatumCodexView: View {
                         }()
                         factChip("Companion", value: compText, active: v.hasCompanion)
                         factChip("Shrine", value: v.isAvatar ? "Avatar ✓" : "Seeking", active: v.isAvatar)
+                    }
+
+                    if !v.hawkwindNote.isEmpty {
+                        HStack(alignment: .top, spacing: 6) {
+                            Image(systemName: "eye.fill")
+                                .font(.caption2)
+                                .foregroundStyle(v.readyForShrine ? .yellow : .cyan)
+                                .padding(.top, 2)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("Hawkwind")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(v.readyForShrine ? .yellow : .cyan)
+                                Text(v.hawkwindNote)
+                                    .font(.caption)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background((v.readyForShrine ? Color.yellow : Color.cyan).opacity(0.09))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    }
+
+                    if !v.deeds.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Deeds Learned")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(.secondary)
+                                .textCase(.uppercase)
+                            ForEach(v.deeds) { deed in
+                                HStack(alignment: .top, spacing: 5) {
+                                    Text(deed.isPositive ? "+" : "−")
+                                        .font(.caption.monospaced().weight(.bold))
+                                        .foregroundStyle(deed.isPositive ? .green : .orange)
+                                        .frame(width: 10)
+                                    Text(deed.text)
+                                        .font(.caption)
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                        .padding(7)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.55))
+                        .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
 
                     if v.clues.isEmpty {

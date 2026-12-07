@@ -31,6 +31,10 @@ void zu4_macos_journal_notify_changed(void);
  * hover hint, or live party/inventory/quest state changed. */
 void zu4_macos_ui_notify_changed(void);
 
+/* Query Classic 320x200 Layout mode and open the native Book of Mystic Wisdom. */
+int zu4_macos_is_classic_layout(void);
+void zu4_macos_open_spellbook(void);
+
 #ifdef __cplusplus
 }
 #endif

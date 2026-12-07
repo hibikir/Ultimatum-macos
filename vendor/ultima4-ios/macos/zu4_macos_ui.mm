@@ -41,6 +41,7 @@ static NSView *g_sidebarDivider = nil;
 static NSView *g_bottomBarContainer = nil;
 static NSMenuItem *g_classicLayoutMenuItem = nil;
 static NSMenuItem *g_globalHintsMenuItem = nil;
+static NSMenuItem *g_conscienceMenuItem = nil;
 static id g_eventMonitor = nil;
 static id g_menuTarget = nil;
 static BOOL g_sidebarVisible = YES;
@@ -133,6 +134,7 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
 - (void)toggleAtlas:(id)sender;
 - (void)toggleSpellbook:(id)sender;
 - (void)toggleGlobalTopicHints:(id)sender;
+- (void)toggleConscienceNotes:(id)sender;
 - (void)newNote:(id)sender;
 - (void)searchJournal:(id)sender;
 - (void)focusGame:(id)sender;
@@ -166,6 +168,15 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
     zu4_desktop_set_global_topic_hints(next);
     if (g_globalHintsMenuItem) {
         g_globalHintsMenuItem.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+}
+
+- (void)toggleConscienceNotes:(id)sender {
+    (void)sender;
+    int next = zu4_desktop_conscience_notes_enabled() ? 0 : 1;
+    zu4_desktop_set_conscience_notes(next);
+    if (g_conscienceMenuItem) {
+        g_conscienceMenuItem.state = next ? NSControlStateValueOn : NSControlStateValueOff;
     }
 }
 
@@ -264,6 +275,14 @@ static void installMacMenuBar(void) {
         g_globalHintsMenuItem = globalHintsItem;
         [viewMenu addItem:globalHintsItem];
 
+        NSMenuItem *conscienceItem = [[NSMenuItem alloc] initWithTitle:@"Virtue Conscience Notes"
+                                                                action:@selector(toggleConscienceNotes:)
+                                                         keyEquivalent:@""];
+        conscienceItem.target = g_menuTarget;
+        conscienceItem.state = zu4_desktop_conscience_notes_enabled() ? NSControlStateValueOn : NSControlStateValueOff;
+        g_conscienceMenuItem = conscienceItem;
+        [viewMenu addItem:conscienceItem];
+
         viewItem.submenu = viewMenu;
         [mainMenu addItem:viewItem];
     }
@@ -330,12 +349,7 @@ void zu4_macos_toggle_atlas(void) {
     [g_atlasWindow makeKeyAndOrderFront:nil];
 }
 
-void zu4_macos_toggle_spellbook(void) {
-    if (g_spellbookWindow && g_spellbookWindow.isVisible) {
-        [g_spellbookWindow orderOut:nil];
-        zu4_macos_return_focus_to_game();
-        return;
-    }
+void zu4_macos_open_spellbook(void) {
     if (!g_spellbookWindow) {
         NSRect rect = NSMakeRect(160, 140, 460, 620);
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
@@ -353,6 +367,15 @@ void zu4_macos_toggle_spellbook(void) {
     }
     zu4_swift_reference_refresh();
     [g_spellbookWindow makeKeyAndOrderFront:nil];
+}
+
+void zu4_macos_toggle_spellbook(void) {
+    if (g_spellbookWindow && g_spellbookWindow.isVisible) {
+        [g_spellbookWindow orderOut:nil];
+        zu4_macos_return_focus_to_game();
+        return;
+    }
+    zu4_macos_open_spellbook();
 }
 
 void zu4_macos_toggle_sidebar(void) {
@@ -493,6 +516,7 @@ void zu4_macos_teardown_ui(void) {
     }
     g_classicLayoutMenuItem = nil;
     g_globalHintsMenuItem = nil;
+    g_conscienceMenuItem = nil;
     g_sidebarDivider = nil;
     g_bottomBarContainer = nil;
     g_sidebarContainer = nil;

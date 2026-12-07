@@ -11,6 +11,9 @@
 #include "screen.h"
 #include "settings.h"
 #include "textview.h"
+#ifdef ZU4_MACOS
+#include "macos_host.h"
+#endif
 
 int eventTimerGranularity = 250;
 
@@ -223,6 +226,9 @@ bool ReadStringController::keyPressed(int key) {
                     screenSetCursorPos(screenX + len - 1, screenY);
                     screenShowCursor();
                 }
+#ifdef ZU4_MACOS
+                zu4_macos_journal_notify_changed();
+#endif
             }
         }
         else if (key == '\n' || key == '\r') {
@@ -241,11 +247,56 @@ bool ReadStringController::keyPressed(int key) {
                 c->col = len + 1;
                 screenShowCursor();
             }
+#ifdef ZU4_MACOS
+            zu4_macos_journal_notify_changed();
+#endif
         }
     }
     else valid = false;
 
     return valid || KeyHandler::defaultHandler(key, NULL);
+}
+
+void ReadStringController::setBuffer(const std::string &text) {
+    std::string filtered;
+    filtered.reserve((size_t)maxlen);
+    for (unsigned char ch : text) {
+        if ((int)filtered.size() >= maxlen) break;
+        if (ch == '\n' || ch == '\r' || ch == '\b') continue;
+        if (accepted.find_first_of((char)ch) != std::string::npos) {
+            filtered += (char)ch;
+        }
+    }
+
+    int oldLen = (int)value.length();
+    value = filtered;
+    int newLen = (int)value.length();
+
+    if (view) {
+        for (int i = 0; i < newLen; ++i) {
+            view->textAt(screenX + i, screenY, "%c", value[i]);
+        }
+        for (int i = newLen; i < oldLen; ++i) {
+            view->textAt(screenX + i, screenY, " ");
+        }
+        view->setCursorPos(screenX + newLen, screenY, true);
+    } else if (c) {
+        screenHideCursor();
+        for (int i = 0; i < newLen; ++i) {
+            screenTextAt(screenX + i, screenY, "%c", value[i]);
+        }
+        for (int i = newLen; i < oldLen; ++i) {
+            screenTextAt(screenX + i, screenY, " ");
+        }
+        screenSetCursorPos(screenX + newLen, screenY);
+        c->col = newLen;
+        screenShowCursor();
+    }
+}
+
+void ReadStringController::submitBuffer(const std::string &text) {
+    setBuffer(text);
+    doneWaiting();
 }
 
 std::string ReadStringController::get(int maxlen, int screenX, int screenY, EventHandler *eh) {

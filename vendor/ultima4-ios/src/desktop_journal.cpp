@@ -20,6 +20,7 @@
 #include "context.h"
 #include "conversation.h"
 #include "error.h"
+#include "event.h"
 #include "game.h"
 #include "journal_notebook.h"
 #include "location.h"
@@ -88,6 +89,7 @@ std::string g_convPromptHint;
 std::string g_convAppearance;
 bool g_convHasStandardLook = false;
 bool g_globalTopicHints = false;
+bool g_conscienceNotesEnabled = true;
 std::string g_convNpcText;
 std::set<std::string> g_convAskedKeys;
 std::vector<ConvTurn> g_convTurns;
@@ -319,6 +321,7 @@ void zu4_desktop_journal_load(const std::string &saveDirectory) {
                   "Journal notes could not be read; preserved on disk and editing disabled.");
     }
     rebuildFilteredPassages();
+    zu4_codex_load_deeds(saveDirectory);
     notifyHostChanged();
 }
 
@@ -347,6 +350,7 @@ bool zu4_desktop_journal_reset(const std::string &saveDirectory) {
     g_logPartial.clear();
     g_writable = true;
     rebuildFilteredPassages();
+    zu4_codex_reset_deeds(saveDirectory);
     bool ok = TopicJournal().save(saveDirectory + kTopicsFilename) &&
               JournalNotebook().save(saveDirectory + kNotebookFilename);
     notifyHostChanged();
@@ -787,6 +791,17 @@ void zu4_desktop_journal_notify_location(void) {
     }
 }
 
+void zu4_desktop_observe_karma(int karmaAction) {
+    std::string logText;
+    bool isPositive = true;
+    if (zu4_codex_record_karma_action(karmaAction, activeSaveDirectory(), logText, isPositive)) {
+        if (g_conscienceNotesEnabled && !logText.empty()) {
+            pushLogLine(logText, isPositive ? 2 : 3);
+        }
+        notifyHostChanged();
+    }
+}
+
 extern "C" {
 
 int zu4_desktop_journal_is_writable(void) {
@@ -979,8 +994,36 @@ void zu4_desktop_set_global_topic_hints(int enabled) {
     notifyHostChanged();
 }
 
+int zu4_desktop_conscience_notes_enabled(void) {
+    return g_conscienceNotesEnabled ? 1 : 0;
+}
+
+void zu4_desktop_set_conscience_notes(int enabled) {
+    g_conscienceNotesEnabled = (enabled != 0);
+}
+
+const char *zu4_desktop_input_buffer(void) {
+    if (!eventHandler) return "";
+    auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController());
+    if (!rsc) return "";
+    return rsc->getBuffer().c_str();
+}
+
+void zu4_desktop_set_input_buffer(const char *text) {
+    if (!eventHandler) return;
+    auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController());
+    if (!rsc) return;
+    rsc->setBuffer(text ? text : "");
+}
+
 void zu4_desktop_submit_topic(const char *keyword) {
     if (!keyword) return;
+    if (eventHandler) {
+        if (auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController())) {
+            rsc->submitBuffer(keyword);
+            return;
+        }
+    }
     for (const unsigned char *p = (const unsigned char *)keyword; *p; ++p) {
         int ch = std::tolower(*p);
         if (ch >= 32 && ch < 127) {

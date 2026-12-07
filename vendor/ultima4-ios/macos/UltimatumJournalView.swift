@@ -108,6 +108,7 @@ final class UltimatumJournalModel: ObservableObject {
     @Published var activeSpeaker: String = ""
     @Published var convAppearance: String = ""
     @Published var activeTopics: [ActiveTopicItem] = []
+    @Published var activeInputText: String = ""
 
     @Published var selectedTab: JournalTab = .live
     @Published var searchText: String = ""
@@ -264,6 +265,11 @@ final class UltimatumJournalModel: ObservableObject {
         }
         activeTopics = loadedTopics
 
+        let engineInput = zu4_desktop_input_buffer().map { String(cString: $0) } ?? ""
+        if activeInputText != engineInput {
+            activeInputText = engineInput
+        }
+
         // Load Quest Codex data
         visitedCastleBritannia = zu4_codex_visited_castle_britannia() != 0
 
@@ -286,6 +292,18 @@ final class UltimatumJournalModel: ObservableObject {
                         ))
                     }
                 }
+                let dCount = Int(zu4_codex_virtue_deed_count(Int32(v)))
+                var deeds: [CodexDeedItem] = []
+                deeds.reserveCapacity(dCount)
+                for di in 0..<dCount {
+                    var dRaw = Zu4CodexDeed()
+                    if zu4_codex_virtue_deed_at(Int32(v), Int32(di), &dRaw) != 0 {
+                        deeds.append(CodexDeedItem(
+                            isPositive: dRaw.isPositive != 0,
+                            text: dRaw.text.map { String(cString: $0) } ?? ""
+                        ))
+                    }
+                }
                 loadedVirtues.append(CodexVirtueItem(
                     id: Int(raw.index),
                     name: raw.name.map { String(cString: $0) } ?? "",
@@ -294,11 +312,14 @@ final class UltimatumJournalModel: ObservableObject {
                     stoneName: raw.stoneName.map { String(cString: $0) } ?? "",
                     mantra: raw.mantra.map { String(cString: $0) } ?? "",
                     mantraSource: raw.mantraSource.map { String(cString: $0) } ?? "",
+                    hawkwindNote: raw.hawkwindNote.map { String(cString: $0) } ?? "",
+                    readyForShrine: raw.readyForShrine != 0,
                     hasRune: raw.hasRune != 0,
                     hasStone: raw.hasStone != 0,
                     isAvatar: raw.isAvatar != 0,
                     hasCompanion: raw.hasCompanion != 0,
-                    clues: clues
+                    clues: clues,
+                    deeds: deeds
                 ))
             }
         }
@@ -526,7 +547,15 @@ final class UltimatumJournalModel: ObservableObject {
         refresh()
     }
 
+    func updateInputBuffer(_ text: String) {
+        activeInputText = text
+        text.withCString { cStr in
+            zu4_desktop_set_input_buffer(cStr)
+        }
+    }
+
     func submitTopic(_ keyword: String) {
+        activeInputText = ""
         zu4_macos_return_focus_to_game()
         keyword.withCString { cStr in
             zu4_desktop_submit_topic(cStr)
@@ -546,8 +575,13 @@ struct UltimatumJournalSidebarView: View {
     @ObservedObject var uiModel: UltimatumUiStateModel = .shared
     @FocusState private var searchFocused: Bool
     @FocusState private var convInputFocused: Bool
-    @State private var customTopicText: String = ""
-    @State private var customAmountText: String = ""
+
+    private var liveInputBinding: Binding<String> {
+        Binding(
+            get: { model.activeInputText },
+            set: { model.updateInputBuffer($0) }
+        )
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1075,7 +1109,6 @@ struct UltimatumJournalSidebarView: View {
                     HStack(spacing: 5) {
                         ForEach(quickAmounts(maxDigits: model.convAmountMaxDigits), id: \.self) { amt in
                             Button("\(amt)") {
-                                customAmountText = ""
                                 convInputFocused = false
                                 model.submitTopic("\(amt)")
                             }
@@ -1084,7 +1117,7 @@ struct UltimatumJournalSidebarView: View {
                         }
                     }
                     HStack(spacing: 6) {
-                        TextField("Enter amount (Gold: \(uiModel.gold))…", text: $customAmountText)
+                        TextField("Enter amount (Gold: \(uiModel.gold))…", text: liveInputBinding)
                             .textFieldStyle(.roundedBorder)
                             .font(.callout)
                             .focused($convInputFocused)
@@ -1119,7 +1152,6 @@ struct UltimatumJournalSidebarView: View {
                                 if topic.alreadyAsked {
                                     Button {
                                         convInputFocused = false
-                                        customTopicText = ""
                                         model.submitTopic(topic.keyword)
                                     } label: {
                                         HStack(spacing: 4) {
@@ -1138,7 +1170,6 @@ struct UltimatumJournalSidebarView: View {
                                 } else {
                                     Button {
                                         convInputFocused = false
-                                        customTopicText = ""
                                         model.submitTopic(topic.keyword)
                                     } label: {
                                         Text(topic.title)
@@ -1160,7 +1191,6 @@ struct UltimatumJournalSidebarView: View {
                         ForEach(standard) { topic in
                             Button {
                                 convInputFocused = false
-                                customTopicText = ""
                                 model.submitTopic(topic.keyword)
                             } label: {
                                 HStack(spacing: 4) {
@@ -1182,7 +1212,6 @@ struct UltimatumJournalSidebarView: View {
                         ForEach(dismiss) { topic in
                             Button {
                                 convInputFocused = false
-                                customTopicText = ""
                                 model.submitTopic(topic.keyword)
                             } label: {
                                 Text(topic.title)
@@ -1209,7 +1238,6 @@ struct UltimatumJournalSidebarView: View {
                                     ForEach(questItems) { item in
                                         Button(item.title) {
                                             convInputFocused = false
-                                            customTopicText = ""
                                             model.submitTopic(item.keyword)
                                         }
                                     }
@@ -1220,7 +1248,6 @@ struct UltimatumJournalSidebarView: View {
                                     ForEach(reagentItems) { item in
                                         Button(item.title) {
                                             convInputFocused = false
-                                            customTopicText = ""
                                             model.submitTopic(item.keyword)
                                         }
                                     }
@@ -1231,7 +1258,6 @@ struct UltimatumJournalSidebarView: View {
                                     ForEach(virtueItems) { item in
                                         Button(item.title) {
                                             convInputFocused = false
-                                            customTopicText = ""
                                             model.submitTopic(item.keyword)
                                         }
                                     }
@@ -1247,7 +1273,7 @@ struct UltimatumJournalSidebarView: View {
                         .help("Ask about any quest concept you've heard of (unfiltered — no spoilers)")
                     }
 
-                    TextField("Type a topic or word…", text: $customTopicText)
+                    TextField("Type a topic or word…", text: liveInputBinding)
                         .textFieldStyle(.roundedBorder)
                         .font(.callout)
                         .focused($convInputFocused)
@@ -1263,7 +1289,7 @@ struct UltimatumJournalSidebarView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .controlSize(.small)
-                    .disabled(customTopicText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(model.activeInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
 
             default:
@@ -1277,16 +1303,14 @@ struct UltimatumJournalSidebarView: View {
     }
 
     private func submitCustomTopic() {
-        let trimmed = customTopicText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = model.activeInputText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        customTopicText = ""
         convInputFocused = false
         model.submitTopic(trimmed)
     }
 
     private func submitCustomAmount() {
-        let digits = customAmountText.filter { $0.isNumber }
-        customAmountText = ""
+        let digits = model.activeInputText.filter { $0.isNumber }
         convInputFocused = false
         model.submitTopic(digits.isEmpty ? "0" : digits)
     }
@@ -1356,6 +1380,23 @@ struct UltimatumJournalSidebarView: View {
                                         .clipShape(RoundedRectangle(cornerRadius: 7))
                                     }
                                     .buttonStyle(.plain)
+                                    .id(entry.id)
+                                } else if entry.kind == 2 || entry.kind == 3 {
+                                    let positive = (entry.kind == 2)
+                                    HStack(alignment: .top, spacing: 6) {
+                                        Text(positive ? "✦" : "✧")
+                                            .font(.caption)
+                                            .foregroundStyle(positive ? .yellow : .orange)
+                                        Text(entry.text)
+                                            .font(.caption)
+                                            .foregroundStyle(positive ? Color.primary.opacity(0.92) : Color.orange.opacity(0.92))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.horizontal, 9)
+                                    .padding(.vertical, 5)
+                                    .background((positive ? Color.yellow : Color.orange).opacity(0.09))
+                                    .clipShape(RoundedRectangle(cornerRadius: 6))
                                     .id(entry.id)
                                 } else {
                                     Text(entry.text)

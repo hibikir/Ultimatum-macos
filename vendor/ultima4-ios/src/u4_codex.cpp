@@ -11,6 +11,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
+#include <fstream>
 #include <set>
 #include <string>
 #include <vector>
@@ -32,6 +34,11 @@ struct ClueRecord {
     std::string text;
 };
 
+struct DeedRecord {
+    bool isPositive;
+    std::string text;
+};
+
 struct VirtueRecord {
     int index;
     std::string name;
@@ -40,11 +47,14 @@ struct VirtueRecord {
     std::string stoneName;
     std::string mantra;
     std::string mantraSource;
+    std::string hawkwindNote;
+    bool readyForShrine;
     bool hasRune;
     bool hasStone;
     bool isAvatar;
     bool hasCompanion;
     std::vector<ClueRecord> clues;
+    std::vector<DeedRecord> deeds;
 };
 
 struct QuestItemRecord {
@@ -139,37 +149,38 @@ struct AskConceptSpec {
     const char *title;
     const char *group;
     const char *detectWord;
+    bool inManualBaseline;
 };
 
 static const AskConceptSpec kAskConcepts[] = {
-    { "rune",         "Rune",         "Quest",   "rune"       },
-    { "mantra",       "Mantra",       "Quest",   "mantra"     },
-    { "shrine",       "Shrine",       "Quest",   "shrine"     },
-    { "stone",        "Stone",        "Quest",   "stone"      },
-    { "bell",         "Bell",         "Quest",   "bell"       },
-    { "book",         "Book",         "Quest",   "book"       },
-    { "candle",       "Candle",       "Quest",   "candle"     },
-    { "word",         "Word",         "Quest",   "word"       },
-    { "key",          "Key",          "Quest",   "key"        },
-    { "altar",        "Altar",        "Quest",   "altar"      },
-    { "codex",        "Codex",        "Quest",   "codex"      },
-    { "abyss",        "Abyss",        "Quest",   "abyss"      },
-    { "axiom",        "Axiom",        "Quest",   "axiom"      },
-    { "mandrake",     "Mandrake",     "Reagent", "mandrake"   },
-    { "nightshade",   "Nightshade",   "Reagent", "nightshade" },
-    { "sextant",      "Sextant",      "Reagent", "sextant"    },
-    { "mystic",       "Mystic",       "Reagent", "mystic"     },
-    { "horn",         "Horn",         "Reagent", "horn"       },
-    { "wheel",        "Wheel",        "Reagent", "wheel"      },
-    { "skull",        "Skull",        "Reagent", "skull"      },
-    { "honesty",      "Honesty",      "Virtue",  "honesty"    },
-    { "compassion",   "Compassion",   "Virtue",  "compassion" },
-    { "valor",        "Valor",        "Virtue",  "valor"      },
-    { "justice",      "Justice",      "Virtue",  "justice"    },
-    { "sacrifice",    "Sacrifice",    "Virtue",  "sacrifice"  },
-    { "honor",        "Honor",        "Virtue",  "honor"      },
-    { "spirituality", "Spirituality", "Virtue",  "spirituality" },
-    { "humility",     "Humility",     "Virtue",  "humility"   }
+    { "rune",         "Rune",         "Quest",   "rune",       true  },
+    { "mantra",       "Mantra",       "Quest",   "mantra",     true  },
+    { "shrine",       "Shrine",       "Quest",   "shrine",     true  },
+    { "stone",        "Stone",        "Quest",   "stone",      false },
+    { "bell",         "Bell",         "Quest",   "bell",       false },
+    { "book",         "Book",         "Quest",   "book",       false },
+    { "candle",       "Candle",       "Quest",   "candle",     false },
+    { "word",         "Word",         "Quest",   "word",       false },
+    { "key",          "Key",          "Quest",   "key",        false },
+    { "altar",        "Altar",        "Quest",   "altar",      false },
+    { "codex",        "Codex",        "Quest",   "codex",      false },
+    { "abyss",        "Abyss",        "Quest",   "abyss",      false },
+    { "axiom",        "Axiom",        "Quest",   "axiom",      false },
+    { "mandrake",     "Mandrake",     "Reagent", "mandrake",   true  },
+    { "nightshade",   "Nightshade",   "Reagent", "nightshade", true  },
+    { "sextant",      "Sextant",      "Reagent", "sextant",    false },
+    { "mystic",       "Mystic",       "Reagent", "mystic",     false },
+    { "horn",         "Horn",         "Reagent", "horn",       false },
+    { "wheel",        "Wheel",        "Reagent", "wheel",      false },
+    { "skull",        "Skull",        "Reagent", "skull",      false },
+    { "honesty",      "Honesty",      "Virtue",  "honesty",    false },
+    { "compassion",   "Compassion",   "Virtue",  "compassion", false },
+    { "valor",        "Valor",        "Virtue",  "valor",      false },
+    { "justice",      "Justice",      "Virtue",  "justice",    false },
+    { "sacrifice",    "Sacrifice",    "Virtue",  "sacrifice",  false },
+    { "honor",        "Honor",        "Virtue",  "honor",      false },
+    { "spirituality", "Spirituality", "Virtue",  "spirituality", false },
+    { "humility",     "Humility",     "Virtue",  "humility",   false }
 };
 
 // Notable referral targets across Britannia (used only to link "Ask X" clues
@@ -184,10 +195,113 @@ static const char *const kKnownLeadTargets[] = {
 };
 
 bool g_visitedCastleBritannia = false;
+uint32_t g_discoveredDeedsMask = 0;
 VirtueRecord g_virtues[8];
 QuestItemRecord g_questItems[Q_COUNT];
 std::vector<LeadRecord> g_leads;
 std::vector<AskTopicRecord> g_askableTopics;
+
+const char *const kDeedsFilename = "deeds.txt";
+
+struct DeedDef {
+    int action;
+    uint32_t bit;
+    uint8_t virtueMask;
+    bool isPositive;
+    bool logOnlyOnce;
+    const char *deedText;
+    const char *logText;
+};
+
+static const DeedDef kDeedDefs[] = {
+    { KA_DIDNT_CHEAT_REAGENTS, 1u << 0,  (1u<<0)|(1u<<3)|(1u<<5), true,  false,
+      "Paying blind reagent merchants fairly",
+      "Fair dealing with a blind merchant upholds Honesty, Justice, and Honor." },
+    { KA_CHEAT_REAGENTS,       1u << 1,  (1u<<0)|(1u<<3)|(1u<<5), false, false,
+      "Cheating a blind reagent merchant",
+      "Underpaying a blind merchant weighs heavily against Honesty, Justice, and Honor." },
+    { KA_STOLE_CHEST,          1u << 2,  (1u<<0)|(1u<<3)|(1u<<5), false, false,
+      "Taking chests inside towns",
+      "Taking chests that are not yours weighs against Honesty, Justice, and Honor." },
+    { KA_FOUND_ITEM,           1u << 3,  (1u<<5),                 true,  false,
+      "Finding runes, stones, and quest relics",
+      "Uncovering a quest relic uplifts Honor." },
+    { KA_GAVE_TO_BEGGAR,       1u << 4,  (1u<<1),                 true,  false,
+      "Giving gold to beggars",
+      "Sharing gold with the poor uplifts Compassion." },
+    { KA_GAVE_ALL_TO_BEGGAR,   1u << 4,  (1u<<1),                 true,  false,
+      "Giving gold to beggars",
+      "Sharing gold with the poor uplifts Compassion." },
+    { KA_SPARED_GOOD,          1u << 5,  (1u<<1)|(1u<<3),         true,  false,
+      "Sparing non-evil creatures",
+      "Showing mercy to non-evil creatures uplifts Compassion and Justice." },
+    { KA_FLED_GOOD,            1u << 5,  (1u<<1)|(1u<<3),         true,  false,
+      "Sparing non-evil creatures",
+      "Turning away from non-evil creatures uplifts Compassion and Justice." },
+    { KA_ATTACKED_GOOD,        1u << 6,  (1u<<1)|(1u<<3)|(1u<<5), false, false,
+      "Attacking townsfolk or non-evil beings",
+      "Attacking peaceful or non-evil beings harms Compassion, Justice, and Honor." },
+    { KA_KILLED_EVIL,          1u << 7,  (1u<<2),                 true,  true,
+      "Slaying evil foes in battle",
+      "Standing firm against evil foes builds Valor." },
+    { KA_FLED_EVIL,            1u << 8,  (1u<<2),                 false, false,
+      "Fleeing from evil foes",
+      "Fleeing from evil foes tests thy Valor." },
+    { KA_HEALTHY_FLED_EVIL,    1u << 9,  (1u<<2)|(1u<<4),         false, false,
+      "Fleeing evil while healthy",
+      "Fleeing evil while still healthy diminishes Valor and Sacrifice." },
+    { KA_DONATED_BLOOD,        1u << 10, (1u<<4),                 true,  false,
+      "Donating blood at healers",
+      "Giving of thy blood at a healer strengthens Sacrifice." },
+    { KA_DIDNT_DONATE_BLOOD,   1u << 11, (1u<<4),                 false, false,
+      "Refusing to donate blood",
+      "Refusing to give blood when asked weakens Sacrifice." },
+    { KA_HAWKWIND,             1u << 12, (1u<<6),                 true,  false,
+      "Consulting Hawkwind & meditating at shrines",
+      "Contemplation with Hawkwind deepens Spirituality." },
+    { KA_MEDITATION,           1u << 12, (1u<<6),                 true,  false,
+      "Consulting Hawkwind & meditating at shrines",
+      "Meditating at a shrine deepens Spirituality." },
+    { KA_BAD_MANTRA,           1u << 13, (1u<<6),                 false, false,
+      "Chanting an incorrect mantra",
+      "Chanting the wrong mantra clouds Spirituality." },
+    { KA_HUMBLE,               1u << 14, (1u<<7),                 true,  false,
+      "Answering NPC questions humbly",
+      "Speaking with modesty deepens Humility." },
+    { KA_BRAGGED,              1u << 15, (1u<<7),                 false, false,
+      "Boasting when questioned",
+      "Boasting diminishes Humility." },
+    { KA_USED_SKULL,           1u << 16, 0xFF,                    false, false,
+      "Using the Skull of Mondain",
+      "Unleashing the Skull of Mondain stains all Eight Virtues." },
+    { KA_DESTROYED_SKULL,      1u << 17, 0xFF,                    true,  false,
+      "Destroying the Skull of Mondain",
+      "Destroying the Skull of Mondain elevates all Eight Virtues." }
+};
+
+void rebuildVirtueDeeds() {
+    for (int v = 0; v < 8; ++v) {
+        g_virtues[v].deeds.clear();
+    }
+    uint32_t addedBits = 0;
+    for (const auto &def : kDeedDefs) {
+        if ((g_discoveredDeedsMask & def.bit) == 0) continue;
+        if (addedBits & def.bit) continue;
+        addedBits |= def.bit;
+        for (int v = 0; v < 8; ++v) {
+            if (def.virtueMask & (1u << v)) {
+                g_virtues[v].deeds.push_back({def.isPositive, def.deedText});
+            }
+        }
+    }
+}
+
+void saveDeedsFile(const std::string &saveDirectory) {
+    if (saveDirectory.empty()) return;
+    std::ofstream out(saveDirectory + kDeedsFilename, std::ios::trunc);
+    if (!out) return;
+    out << "U4DEEDS 1\n" << g_discoveredDeedsMask << "\n";
+}
 
 std::string toLowerStr(const std::string &s) {
     std::string out = s;
@@ -358,11 +472,14 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         g_virtues[v].stoneName.clear();
         g_virtues[v].mantra.clear();
         g_virtues[v].mantraSource.clear();
+        g_virtues[v].hawkwindNote.clear();
+        g_virtues[v].readyForShrine = false;
         g_virtues[v].hasRune = false;
         g_virtues[v].hasStone = false;
         g_virtues[v].isAvatar = false;
         g_virtues[v].hasCompanion = false;
         g_virtues[v].clues.clear();
+        g_virtues[v].deeds.clear();
     }
 
     for (int q = 0; q < Q_COUNT; ++q) {
@@ -387,6 +504,9 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
                 g_virtues[v].stoneName = kVirtueMeta[v].stoneName;
             }
             g_virtues[v].isAvatar = (sg->karma[v] == 0);
+            if (g_virtues[v].isAvatar) {
+                g_visitedCastleBritannia = true;
+            }
         }
         int avatarVirtue = -1;
         if (c->party && c->party->size() > 0 && c->party->member(0)) {
@@ -498,8 +618,25 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         if (containsSubstring(plLow, "britannia") && containsSubstring(plLow, "castle")) {
             g_visitedCastleBritannia = true;
         }
-        if (containsSubstring(spLow, "lord british") || containsSubstring(spLow, "hawkwind")) {
+        if (containsSubstring(spLow, "lord british") || containsSubstring(spLow, "hawkwind") ||
+            toLowerStr(p.kind) == "shrine") {
             g_visitedCastleBritannia = true;
+        }
+
+        // Capture Hawkwind's latest standing assessment per virtue
+        if (spLow == "hawkwind") {
+            std::string topicLow = toLowerStr(p.topic);
+            for (int v = 0; v < 8; ++v) {
+                std::string vLow = toLowerStr(kVirtueMeta[v].name);
+                if (topicLow.size() >= 4 && topicLow.compare(0, 4, vLow, 0, 4) == 0) {
+                    g_virtues[v].hawkwindNote = text;
+                    g_virtues[v].readyForShrine =
+                        containsSubstring(low, "go to the shrine") ||
+                        containsSubstring(low, "seek elevation") ||
+                        containsSubstring(low, "ready");
+                    break;
+                }
+            }
         }
 
         if (isFillerPassage(low)) continue;
@@ -689,12 +826,72 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         }
     }
 
-    // 4. Build unfiltered "Ask About…" meaningful quest concepts (only ones actually encountered)
+    // 4. Build unfiltered "Ask About…" meaningful quest concepts
+    // (manual-baseline Rune/Mantra/Shrine + any other concept actually encountered)
     for (const auto &spec : kAskConcepts) {
-        if (journal.knowsExact(spec.detectWord) || journal.knowsPhrase(spec.detectWord)) {
+        if (spec.inManualBaseline ||
+            journal.knowsExact(spec.detectWord) || journal.knowsPhrase(spec.detectWord)) {
             g_askableTopics.push_back({spec.keyword, spec.title, spec.group});
         }
     }
+
+    // 5. Populate discovered deeds per virtue
+    rebuildVirtueDeeds();
+}
+
+void zu4_codex_load_deeds(const std::string &saveDirectory) {
+    g_discoveredDeedsMask = 0;
+    if (!saveDirectory.empty()) {
+        std::ifstream in(saveDirectory + kDeedsFilename);
+        std::string header;
+        uint32_t mask = 0;
+        if (in && std::getline(in, header) && header == "U4DEEDS 1" && (in >> mask)) {
+            g_discoveredDeedsMask = mask;
+        }
+    }
+    rebuildVirtueDeeds();
+}
+
+void zu4_codex_reset_deeds(const std::string &saveDirectory) {
+    g_discoveredDeedsMask = 0;
+    saveDeedsFile(saveDirectory);
+    rebuildVirtueDeeds();
+}
+
+bool zu4_codex_record_karma_action(int karmaAction,
+                                   const std::string &saveDirectory,
+                                   std::string &outLogText,
+                                   bool &outIsPositive) {
+    outLogText.clear();
+    outIsPositive = true;
+
+    // Consulting Hawkwind or meditating at a shrine itself unlocks Virtue awareness.
+    if (karmaAction == KA_HAWKWIND || karmaAction == KA_MEDITATION) {
+        g_visitedCastleBritannia = true;
+    }
+
+    // Gate Conscience notes & Deeds Discovered until the player has actually
+    // learned of the Quest of the Avatar (Castle Britannia / Lord British / Hawkwind / Shrine).
+    if (!g_visitedCastleBritannia) {
+        return false;
+    }
+
+    for (const auto &def : kDeedDefs) {
+        if (def.action != karmaAction) continue;
+        bool wasAlreadyKnown = (g_discoveredDeedsMask & def.bit) != 0;
+        if (!wasAlreadyKnown) {
+            g_discoveredDeedsMask |= def.bit;
+            saveDeedsFile(saveDirectory);
+            rebuildVirtueDeeds();
+        }
+        if (def.logOnlyOnce && wasAlreadyKnown) {
+            return false;
+        }
+        outLogText = def.logText;
+        outIsPositive = def.isPositive;
+        return true;
+    }
+    return false;
 }
 
 std::vector<std::string> zu4_codex_referred_topics_for_speaker(const std::string &speaker) {
@@ -730,11 +927,14 @@ int zu4_codex_virtue_info(int virtueIndex, Zu4CodexVirtue *out) {
     out->stoneName = v.stoneName.c_str();
     out->mantra = v.mantra.c_str();
     out->mantraSource = v.mantraSource.c_str();
+    out->hawkwindNote = v.hawkwindNote.c_str();
+    out->readyForShrine = v.readyForShrine ? 1 : 0;
     out->hasRune = v.hasRune ? 1 : 0;
     out->hasStone = v.hasStone ? 1 : 0;
     out->isAvatar = v.isAvatar ? 1 : 0;
     out->hasCompanion = v.hasCompanion ? 1 : 0;
     out->clueCount = (int)v.clues.size();
+    out->deedCount = (int)v.deeds.size();
     return 1;
 }
 
@@ -751,6 +951,20 @@ int zu4_codex_virtue_clue_at(int virtueIndex, int clueIndex, Zu4CodexClue *out) 
     out->speaker = clues[clueIndex].speaker.c_str();
     out->place = clues[clueIndex].place.c_str();
     out->text = clues[clueIndex].text.c_str();
+    return 1;
+}
+
+int zu4_codex_virtue_deed_count(int virtueIndex) {
+    if (virtueIndex < 0 || virtueIndex >= 8) return 0;
+    return (int)g_virtues[virtueIndex].deeds.size();
+}
+
+int zu4_codex_virtue_deed_at(int virtueIndex, int deedIndex, Zu4CodexDeed *out) {
+    if (!out || virtueIndex < 0 || virtueIndex >= 8) return 0;
+    const auto &deeds = g_virtues[virtueIndex].deeds;
+    if (deedIndex < 0 || deedIndex >= (int)deeds.size()) return 0;
+    out->isPositive = deeds[deedIndex].isPositive ? 1 : 0;
+    out->text = deeds[deedIndex].text.c_str();
     return 1;
 }
 

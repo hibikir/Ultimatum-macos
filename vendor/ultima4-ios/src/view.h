@@ -22,6 +22,8 @@ public:
     virtual void update(int x, int y, int width, int height);
     virtual void highlight(int x, int y, int width, int height);
     virtual void unhighlight();
+    int getX() const { return x; }
+    int getY() const { return y; }
 
 protected:
     const int x, y, width, height;

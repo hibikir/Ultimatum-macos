@@ -1,0 +1,10 @@
+#ifndef ZU4_MACOS_BRIDGING_H
+#define ZU4_MACOS_BRIDGING_H
+
+#include "desktop_journal.h"
+#include "desktop_ui.h"
+
+void zu4_macos_return_focus_to_game(void);
+void zu4_macos_toggle_sidebar(void);
+
+#endif /* ZU4_MACOS_BRIDGING_H */

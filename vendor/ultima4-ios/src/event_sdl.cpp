@@ -22,6 +22,11 @@
 #include "topic_panel.h"
 #include <stdint.h>
 #endif
+#ifdef ZU4_MACOS
+#include "macos_host.h"
+#include "desktop_journal.h"
+#include "desktop_ui.h"
+#endif
 
 #ifdef ZU4_IOS
 static NativeEngineSession::Session nativeEngineSession;
@@ -342,6 +347,12 @@ void EventHandler::sleep(unsigned int usec) {
             if ((zu4_ios_native_text_input_active() || zu4_journal_panel_is_visible()) &&
                 (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)) continue;
 #endif
+#ifdef ZU4_MACOS
+            if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
+                (zu4_macos_text_input_active() || (event.key.keysym.mod & KMOD_GUI))) {
+                continue;
+            }
+#endif
 			switch (event.type) {
 			default:
 				break;
@@ -366,6 +377,10 @@ void EventHandler::sleep(unsigned int usec) {
 			}
 		}
 		zu4_ogl_swap();
+#ifdef ZU4_MACOS
+		zu4_desktop_journal_notify_location();
+		zu4_desktop_ui_tick();
+#endif
 #ifdef ZU4_WEB
         emscripten_sleep(1);
 #endif
@@ -385,6 +400,12 @@ void EventHandler::run() {
             if (mobileInputBlocked(event)) continue;
             if ((zu4_ios_native_text_input_active() || zu4_journal_panel_is_visible()) &&
                 (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)) continue;
+#endif
+#ifdef ZU4_MACOS
+            if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
+                (zu4_macos_text_input_active() || (event.key.keysym.mod & KMOD_GUI))) {
+                continue;
+            }
 #endif
 			switch (event.type) {
 			default:
@@ -429,6 +450,10 @@ void EventHandler::run() {
 			}
 		}
 		zu4_ogl_swap();
+#ifdef ZU4_MACOS
+		zu4_desktop_journal_notify_location();
+		zu4_desktop_ui_tick();
+#endif
 #ifdef ZU4_WEB
         // The native clients own their blocking event loops. Asyncify yields
         // the browser build here so rendering, input, and timers can progress.

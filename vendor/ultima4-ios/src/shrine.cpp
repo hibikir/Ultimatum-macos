@@ -209,6 +209,13 @@ void Shrine::askMantra() {
             gameRecordRevealedText(advice,"Vision at the " + shrine,"",shrine,"vision","");
             gameGetVendorChoice("", advice, true);
         } else gameGetVendorChoice("", "Thou art granted a vision!", true);
+#elif defined(ZU4_MACOS)
+        if (!elevated) {
+            std::string advice = shrineAdvice[getVirtue() * 3 + completedCycles - 1];
+            const std::string shrine = "Shrine of " + std::string(getVirtueName(getVirtue()));
+            gameRecordRevealedText(advice, "Vision at the " + shrine, "", shrine, "vision", "");
+        }
+        ReadChoiceController::get("");
 #else
         ReadChoiceController::get("");
 #endif

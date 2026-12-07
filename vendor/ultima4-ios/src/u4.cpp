@@ -48,6 +48,22 @@ static void zu4_ios_chdir_to_bundle(void) {
 	CFRelease(url);
 }
 #endif
+#ifdef ZU4_MACOS
+#include <unistd.h>
+#include <CoreFoundation/CoreFoundation.h>
+static void zu4_macos_chdir_if_bundled(void) {
+	if (access("conf/config.xml", R_OK) == 0) return;
+	CFBundleRef bundle = CFBundleGetMainBundle();
+	if (bundle == NULL) return;
+	CFURLRef url = CFBundleCopyResourcesDirectoryURL(bundle);
+	if (url == NULL) return;
+	char path[1024];
+	if (CFURLGetFileSystemRepresentation(url, true, (UInt8*)path, sizeof(path))) {
+		chdir(path);
+	}
+	CFRelease(url);
+}
+#endif
 
 bool verbose = false;
 bool quit = false;
@@ -58,6 +74,9 @@ int main(int argc, char *argv[]) {
 #ifdef ZU4_IOS
 	zu4_ios_chdir_to_bundle();
 	if (!zu4_ios_prepare_game_data()) return 1;
+#endif
+#ifdef ZU4_MACOS
+	zu4_macos_chdir_if_bundled();
 #endif
 	if (!u4fopen("AVATAR.EXE")) {
 		zu4_error(ZU4_LOG_ERR, 	"xu4 requires the PC version of Ultima IV to be present.\n");

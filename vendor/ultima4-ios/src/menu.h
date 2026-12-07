@@ -94,6 +94,8 @@ struct MenuController : public WaitableController<void *> {
 public:
     MenuController(Menu *menu, TextView *view);
     bool keyPressed(int key);
+    Menu *getMenu() const { return menu; }
+    TextView *getView() const { return view; }
 
 protected:
     Menu *menu;

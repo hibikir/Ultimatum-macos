@@ -18,6 +18,9 @@
 static bool mobileIntroMenuShowing = false;
 extern "C" void zu4_mobile_account_from_title(void);
 #endif
+#ifdef ZU4_MACOS
+#include "desktop_journal.h"
+#endif
 
 #include "error.h"
 #include "imagemgr.h"
@@ -825,6 +828,9 @@ void IntroController::finishInitiateGame(const std::string &nameBuffer, SexType 
     // Snapshot publication requires all adventure-owned metadata. A new
     // character begins with a valid, entirely unrevealed exploration map.
     if (saved) saved = gameSaveEmptyExplorationMap(saveDirectory);
+#endif
+#ifdef ZU4_MACOS
+    if (saved) saved = zu4_desktop_journal_reset(saveDirectory);
 #endif
     if (!saved || !gamePublishSaveDirectory(saveDirectory, false)) {
         errorMessage = "Unable to finish adventure save!"; updateScreen(); return;

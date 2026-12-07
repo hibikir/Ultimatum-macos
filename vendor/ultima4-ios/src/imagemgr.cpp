@@ -433,8 +433,27 @@ ImageInfo *ImageMgr::get(const std::string &name, bool returnUnscaled) {
     if (info->image != NULL)
         return info;
 
-    U4FILE *file = getImageFile(info);
     Image *unscaled = NULL;
+#ifdef ZU4_MACOS
+    if (settings.videoType == 1 && info->introOnly) {
+        char fmtownsRel[64];
+        char fmtownsPath[128];
+        snprintf(fmtownsRel, sizeof(fmtownsRel), "fmtowns/%s.png", info->name.c_str());
+        u4find_graphics(fmtownsPath, sizeof(fmtownsPath), fmtownsRel);
+        if (fmtownsPath[0] != '\0') {
+            int pw = 0, ph = 0;
+            unscaled = zu4_png_load(fmtownsPath, &pw, &ph);
+            if (unscaled) {
+                info->width = pw;
+                info->height = ph;
+                info->image = unscaled;
+                return info;
+            }
+        }
+    }
+#endif
+
+    U4FILE *file = getImageFile(info);
     if (file) {
         //zu4_error(ZU4_LOG_DBG, "Loading image from file: %s", info->filename.c_str());
 

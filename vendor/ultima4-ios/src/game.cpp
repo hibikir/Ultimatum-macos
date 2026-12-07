@@ -13,6 +13,9 @@
 #include "game.h"
 #include "combat.h"
 #include "save_validation.h"
+#ifdef ZU4_MACOS
+#include "desktop_journal.h"
+#endif
 #if defined(ZU4_IOS) || defined(ZU4_WEB)
 #include "mobile_adjacent_action.h"
 #include "mobile_context_action.h"
@@ -2634,6 +2637,9 @@ void GameController::init() {
 #ifdef ZU4_WEB
     webJournalLoad();
 #endif
+#ifdef ZU4_MACOS
+    zu4_desktop_journal_load(gameSaveDirectory());
+#endif
 
 #ifdef ZU4_IOS
     mobileTopics.clear();
@@ -3374,6 +3380,12 @@ int gameSave() {
     if (!mobileSaveExplorationMap(directory) || !mobileSaveMapPins(directory) ||
         !mobileSaveMapDiscoveries(directory) || !mobileSaveDungeonExploration(directory)) {
         screenMessage("Unable to save exploration data.\n");
+        return 0;
+    }
+#endif
+#ifdef ZU4_MACOS
+    if (!zu4_desktop_journal_save(directory)) {
+        screenMessage("Unable to save journal notes.\n");
         return 0;
     }
 #endif
@@ -4621,6 +4633,8 @@ void gameRecordRevealedText(const std::string &text, const std::string &source,
         zu4_error(ZU4_LOG_WRN, "Unable to save discovered conversation topics.");
 #elif defined(ZU4_WEB)
     webJournalObserve({text,source,speaker,place,kind,topic});
+#elif defined(ZU4_MACOS)
+    zu4_desktop_journal_observe(text, source, speaker, place, kind, topic);
 #else
     (void)text;
     (void)source;
@@ -4636,6 +4650,8 @@ void gameObserveVendorDialogue(const std::string &text) {
     if (!text.empty()) observeMobileDialogue(text, nullptr);
 #elif defined(ZU4_WEB)
     webJournalDialogue(text,nullptr);
+#elif defined(ZU4_MACOS)
+    if (!text.empty()) zu4_desktop_journal_dialogue(text, nullptr);
 #else
     (void)text;
 #endif
@@ -6292,6 +6308,10 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
     std::string webTranscript;
     std::string webTopic = "Introduction";
 #endif
+#ifdef ZU4_MACOS
+    std::string desktopTranscript;
+    std::string desktopTopic = "Introduction";
+#endif
     while (conv.state != Conversation::DONE) {
         // TODO: instead of calculating linesused again, cache the
         // result in person.cpp somewhere.
@@ -6300,6 +6320,9 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_WEB
         webTranscript += conv.reply.front();
         webJournalDialogue(conv.reply.front(),talker,webTopic);
+#endif
+#ifdef ZU4_MACOS
+        desktopTranscript += conv.reply.front();
 #endif
 #ifdef ZU4_IOS
         observeMobileDialogue(conv.reply.front(), talker, mobileTopic);
@@ -6328,6 +6351,12 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
         }
 
         /* otherwise, clear current reply and proceed based on conversation state */
+#ifdef ZU4_MACOS
+        if (!desktopTranscript.empty()) {
+            zu4_desktop_journal_dialogue(desktopTranscript, talker, desktopTopic);
+            desktopTranscript.clear();
+        }
+#endif
         conv.reply.clear();
 
         /* they're attacking you! */
@@ -6422,7 +6451,26 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
             }
             webTranscript.clear();
 #else
+#ifdef ZU4_MACOS
+            if (conv.state == Conversation::TALK) {
+                std::vector<std::string> validKeywords;
+                if (talker->getDialogue()) {
+                    validKeywords = talker->getDialogue()->getKeywords();
+                }
+                Virtue companionVirtue;
+                bool canJoin = c->party && c->party->canPersonJoin(talker->getName(), &companionVirtue);
+                zu4_desktop_journal_set_conversation(
+                    talker, validKeywords,
+                    talker->getNpcType() == NPC_HAWKWIND,
+                    talker->getNpcType() == NPC_TALKER_BEGGAR,
+                    canJoin);
+            }
             conv.playerInput = gameGetInput(maxlen);
+            zu4_desktop_journal_clear_conversation();
+            desktopTopic = conv.playerInput;
+#else
+            conv.playerInput = gameGetInput(maxlen);
+#endif
 #endif
 #ifdef ZU4_WEB
             webTopic = conv.playerInput;
@@ -6463,6 +6511,9 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_IOS
             mobileTopic = message;
 #endif
+#ifdef ZU4_MACOS
+            desktopTopic = message;
+#endif
             conv.reply = talker->getConversationText(&conv, message);
             conv.playerInput.erase();
 
@@ -6485,7 +6536,13 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
         for (unsigned char ch : conv.reply.front())
             if (ch >= 32 || ch == '\n') mobileTranscript += ch;
 #endif
+#ifdef ZU4_MACOS
+        zu4_desktop_journal_dialogue(conv.reply.front(), talker, desktopTopic);
+#endif
     }
+#ifdef ZU4_MACOS
+    zu4_desktop_journal_clear_conversation();
+#endif
 #ifdef ZU4_IOS
     if (!mobileTranscript.empty()) {
         MobileTopicInput input;

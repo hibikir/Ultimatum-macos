@@ -74,6 +74,9 @@ public:
 
     bool init();
     bool hasInitiatedNewGame();
+    int getIntroMode() const { return (int)mode; }
+    int getQuestionVirtueA() const { return (questionRound >= 0 && questionRound < 7) ? questionTree[questionRound * 2] : -1; }
+    int getQuestionVirtueB() const { return (questionRound >= 0 && questionRound < 7) ? questionTree[questionRound * 2 + 1] : -1; }
 
     void deleteIntro();
     bool keyPressed(int key);

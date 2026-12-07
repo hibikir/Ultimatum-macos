@@ -37,6 +37,9 @@
 #ifdef ZU4_IOS
 #include "zu4_ios_ui.h"
 #endif
+#ifdef ZU4_MACOS
+#include "macos_host.h"
+#endif
 
 static SDL_Window *window = NULL;
 static SDL_Renderer *renderer = NULL;
@@ -67,6 +70,18 @@ void zu4_ogl_swap() {
         SDL_RenderClear(renderer);
         SDL_RenderCopy(renderer, texture, NULL, NULL);
     }
+#elif defined(ZU4_MACOS)
+	int width, height;
+	SDL_Rect destination;
+	SDL_GetRendererOutputSize(renderer, &width, &height);
+	SDL_RenderSetLogicalSize(renderer, 0, 0);
+	SDL_SetRenderDrawColor(renderer, 18, 18, 22, 255);
+	SDL_RenderClear(renderer);
+	if (zu4_macos_game_rect(&destination, width, height)) {
+		SDL_RenderCopy(renderer, texture, NULL, &destination);
+	} else {
+		SDL_RenderCopy(renderer, texture, NULL, NULL);
+	}
 #else
 	SDL_RenderClear(renderer);
 	SDL_RenderCopy(renderer, texture, NULL, NULL);
@@ -81,16 +96,29 @@ void zu4_video_init() {
 
 	atexit(SDL_Quit);
 
+#ifndef ZU4_MACOS
 	SDL_ShowCursor(SDL_DISABLE);
+#endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0"); /* nearest-neighbour */
 
 #ifdef ZU4_IOS
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
 #endif
+#ifdef ZU4_MACOS
+	int scale = settings.scale > 0 ? settings.scale : 3;
+	int initW = SCREEN_WIDTH * scale + 380;
+	int initH = SCREEN_HEIGHT * scale;
+	if (initH < 640) initH = 640;
+	window = SDL_CreateWindow("Ultimatum — Ultima IV",
+		SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
+		initW, initH,
+		SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
+#else
 	window = SDL_CreateWindow("Ultima IV",
 		SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
 		SCREEN_WIDTH * settings.scale, SCREEN_HEIGHT * settings.scale,
 		SDL_WINDOW_SHOWN);
+#endif
 
 	renderer = SDL_CreateRenderer(window, -1,
 		SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -109,9 +137,15 @@ void zu4_video_init() {
 #ifdef ZU4_IOS
 	zu4_ios_setup_ui(window);
 #endif
+#ifdef ZU4_MACOS
+	zu4_macos_setup_ui(window);
+#endif
 }
 
 void zu4_video_deinit() {
+#ifdef ZU4_MACOS
+	zu4_macos_teardown_ui();
+#endif
 	if (texture) { SDL_DestroyTexture(texture); texture = NULL; }
 	if (renderer) { SDL_DestroyRenderer(renderer); renderer = NULL; }
 	if (window) { SDL_DestroyWindow(window); window = NULL; }

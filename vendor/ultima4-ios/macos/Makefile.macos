@@ -1,0 +1,191 @@
+# Native macOS build for Ultimatum Ultima IV (SDL2/Metal + AppKit/SwiftUI)
+# Run from vendor/ultima4-ios:
+#   make -f macos/Makefile.macos -j8
+
+CC ?= clang
+CXX ?= clang++
+SWIFTC ?= swiftc
+
+SDK_PATH := $(shell xcrun --show-sdk-path)
+SDL2_CONFIG ?= $(shell which sdl2-config 2>/dev/null || echo /opt/homebrew/bin/sdl2-config)
+
+CFLAGS_SDL2 := $(shell $(SDL2_CONFIG) --cflags)
+LIBS_SDL2 := $(shell $(SDL2_CONFIG) --libs)
+CFLAGS_XML2 := -I$(SDK_PATH)/usr/include/libxml2
+LIBS_XML2 := -lxml2 -lz
+
+MACOS_MIN := 14.0
+BUILD_DIR := macos/build
+OBJ_DIR := $(BUILD_DIR)/obj
+APP_DIR := $(BUILD_DIR)/UltimatumU4.app
+BIN_PATH := $(APP_DIR)/Contents/MacOS/UltimatumU4
+RES_DIR := $(APP_DIR)/Contents/Resources
+
+COMMON_FLAGS := -O2 -Wall -DZU4_MACOS -mmacosx-version-min=$(MACOS_MIN) \
+	-Isrc -Isrc/lzw -Ideps/yxml -Ideps/miniz $(CFLAGS_SDL2) $(CFLAGS_XML2)
+
+CFLAGS_C := -std=c99 $(COMMON_FLAGS)
+CXXFLAGS_CPP := -std=c++14 $(COMMON_FLAGS)
+OBJCXXFLAGS := -std=c++14 -fobjc-arc $(COMMON_FLAGS)
+
+CSRCS := \
+	deps/yxml/yxml.c \
+	deps/miniz/miniz.c \
+	src/lzw/hash.c \
+	src/lzw/lzw.c \
+	src/lzw/u4decode.c \
+	src/armor.c \
+	src/cmixer.c \
+	src/coords.c \
+	src/direction.c \
+	src/error.c \
+	src/experience_settings.c \
+	src/image.c \
+	src/imageloader.c \
+	src/io.c \
+	src/moongate.c \
+	src/music.c \
+	src/names.c \
+	src/random.c \
+	src/rle.c \
+	src/savegame.c \
+	src/settings.c \
+	src/sound.c \
+	src/stb_vorbis.c \
+	src/xmlparse.c \
+	src/u4_sdl.c \
+	src/video.c \
+	src/weapon.c \
+	src/u4file.c
+
+CXXSRCS := \
+	src/annotation.cpp \
+	src/aura.cpp \
+	src/camp.cpp \
+	src/cheat.cpp \
+	src/city.cpp \
+	src/codex.cpp \
+	src/combat.cpp \
+	src/config.cpp \
+	src/controller.cpp \
+	src/context.cpp \
+	src/conversation.cpp \
+	src/creature.cpp \
+	src/death.cpp \
+	src/desktop_journal.cpp \
+	src/desktop_ui.cpp \
+	src/dialogueloader.cpp \
+	src/dialogueloader_hw.cpp \
+	src/dialogueloader_lb.cpp \
+	src/dialogueloader_tlk.cpp \
+	src/dungeon.cpp \
+	src/dungeonview.cpp \
+	src/event.cpp \
+	src/event_sdl.cpp \
+	src/game.cpp \
+	src/imagemgr.cpp \
+	src/imageview.cpp \
+	src/intro.cpp \
+	src/item.cpp \
+	src/journal_notebook.cpp \
+	src/location.cpp \
+	src/map.cpp \
+	src/maploader.cpp \
+	src/mapmgr.cpp \
+	src/menu.cpp \
+	src/menuitem.cpp \
+	src/movement.cpp \
+	src/object.cpp \
+	src/person.cpp \
+	src/player.cpp \
+	src/portal.cpp \
+	src/progress_bar.cpp \
+	src/script.cpp \
+	src/screen.cpp \
+	src/shrine.cpp \
+	src/spell.cpp \
+	src/stats.cpp \
+	src/textview.cpp \
+	src/tile.cpp \
+	src/tileanim.cpp \
+	src/tilemap.cpp \
+	src/tileset.cpp \
+	src/tileview.cpp \
+	src/topicjournal.cpp \
+	src/u4.cpp \
+	src/view.cpp \
+	src/xml.cpp
+
+OBJCXXSRCS := \
+	macos/zu4_macos_ui.mm
+
+SWIFTSRCS := \
+	macos/UltimatumJournalView.swift \
+	macos/UltimatumDesktopUI.swift
+
+COBJS := $(addprefix $(OBJ_DIR)/,$(CSRCS:.c=.o))
+CXXOBJS := $(addprefix $(OBJ_DIR)/,$(CXXSRCS:.cpp=.o))
+OBJCXXOBJS := $(addprefix $(OBJ_DIR)/,$(OBJCXXSRCS:.mm=.o))
+SWIFTOBJ := $(OBJ_DIR)/macos/UltimatumSwiftUI.o
+ALL_OBJS := $(COBJS) $(CXXOBJS) $(OBJCXXOBJS) $(SWIFTOBJ)
+
+SWIFT_LIB_DIR := $(shell xcrun --toolchain default --find swiftc | sed 's|/bin/swiftc|/lib/swift/macosx|')
+
+LDFLAGS_MACOS := \
+	-mmacosx-version-min=$(MACOS_MIN) \
+	$(LIBS_SDL2) \
+	$(LIBS_XML2) \
+	-framework Cocoa \
+	-framework CoreFoundation \
+	-framework SwiftUI \
+	-framework Combine \
+	-framework QuartzCore \
+	-L$(SWIFT_LIB_DIR) \
+	-L/usr/lib/swift \
+	-Wl,-rpath,/usr/lib/swift
+
+.PHONY: all app clean run
+
+all: app
+
+app: $(BIN_PATH)
+	@mkdir -p "$(RES_DIR)"
+	@cp macos/Info.plist "$(APP_DIR)/Contents/Info.plist"
+	@cp -R conf graphics sound "$(RES_DIR)/"
+	@mkdir -p "$(RES_DIR)/music"
+	@cp -R music/hurin "$(RES_DIR)/music/"
+	@if [ -d ultima4 ]; then cp -R ultima4 "$(RES_DIR)/"; fi
+	@if [ -f ultima4.zip ]; then cp ultima4.zip "$(RES_DIR)/"; fi
+	@if [ -f u4upgrad.zip ]; then cp u4upgrad.zip "$(RES_DIR)/"; fi
+	@echo "Built $(APP_DIR)"
+
+$(BIN_PATH): $(ALL_OBJS)
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(ALL_OBJS) $(LDFLAGS_MACOS) -o $@
+
+$(OBJ_DIR)/%.o: %.c
+	@mkdir -p "$(dir $@)"
+	$(CC) $(CFLAGS_C) -c $< -o $@
+
+$(OBJ_DIR)/%.o: %.cpp
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(CXXFLAGS_CPP) -c $< -o $@
+
+$(OBJ_DIR)/%.o: %.mm
+	@mkdir -p "$(dir $@)"
+	$(CXX) $(OBJCXXFLAGS) -c $< -o $@
+
+$(SWIFTOBJ): $(SWIFTSRCS) macos/zu4_macos_bridging.h src/desktop_journal.h src/desktop_ui.h
+	@mkdir -p "$(dir $@)"
+	$(SWIFTC) -O -whole-module-optimization -parse-as-library \
+		-sdk "$(SDK_PATH)" \
+		-target arm64-apple-macosx$(MACOS_MIN) \
+		-import-objc-header macos/zu4_macos_bridging.h \
+		-I src \
+		-emit-object $(SWIFTSRCS) -o $@
+
+run: app
+	open "$(APP_DIR)"
+
+clean:
+	rm -rf "$(BUILD_DIR)"

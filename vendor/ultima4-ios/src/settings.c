@@ -129,7 +129,11 @@ bool zu4_settings_read() {
     settings.enhancementsOptions.u5shrines        = true;
     settings.enhancementsOptions.slimeDivides     = false;
     settings.enhancementsOptions.gazerSpawnsInsects = true;
+#ifdef ZU4_MACOS
+    settings.enhancementsOptions.textColorization = true;
+#else
     settings.enhancementsOptions.textColorization = false;
+#endif
     settings.enhancementsOptions.c64chestTraps    = true;
     settings.enhancementsOptions.smartEnterKey    = true;
     settings.enhancementsOptions.peerShowsObjects = false;

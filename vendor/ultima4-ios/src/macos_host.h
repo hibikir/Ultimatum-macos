@@ -13,9 +13,11 @@ void zu4_macos_setup_ui(SDL_Window *window);
 /* Tear down native UI observers before SDL destroys the window. */
 void zu4_macos_teardown_ui(void);
 
-/* Compute the destination rectangle (in renderer backing pixels) for the
- * 320x200 game framebuffer, reserving space for the native sidebar when open. */
-int zu4_macos_game_rect(SDL_Rect *rect, int pixelWidth, int pixelHeight);
+/* Compute the source and destination rectangles (in renderer backing pixels)
+ * for the game framebuffer, cropping to the 176x176 world viewport during
+ * active play (unless Classic 320x200 Layout is enabled) and reserving space
+ * for the native sidebar and bottom bar. */
+int zu4_macos_render_rects(SDL_Rect *srcRect, SDL_Rect *dstRect, int pixelWidth, int pixelHeight);
 
 /* Returns non-zero when a native AppKit/SwiftUI text field or editor owns
  * keyboard focus so SDL does not intercept keystrokes as game commands. */

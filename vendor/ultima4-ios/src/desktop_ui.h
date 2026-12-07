@@ -92,6 +92,10 @@ void zu4_desktop_ui_tick(void);
 void zu4_desktop_get_ui_snapshot(Zu4DesktopUiSnapshot *out);
 void zu4_desktop_get_game_state(Zu4DesktopGameState *out);
 
+/* Returns non-zero when the 11x11 world/dungeon/combat/gem viewport (176x176)
+ * can be cropped cleanly without hiding menus, intro screens, or stats pickers. */
+int zu4_desktop_should_crop_world(void);
+
 const char *zu4_desktop_reagent_name(int index);
 const char *zu4_desktop_spell_name(int index);
 const char *zu4_desktop_virtue_name(int index);

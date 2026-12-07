@@ -72,13 +72,18 @@ void zu4_ogl_swap() {
     }
 #elif defined(ZU4_MACOS)
 	int width, height;
-	SDL_Rect destination;
+	SDL_Rect source, destination;
 	SDL_GetRendererOutputSize(renderer, &width, &height);
 	SDL_RenderSetLogicalSize(renderer, 0, 0);
 	SDL_SetRenderDrawColor(renderer, 18, 18, 22, 255);
 	SDL_RenderClear(renderer);
-	if (zu4_macos_game_rect(&destination, width, height)) {
-		SDL_RenderCopy(renderer, texture, NULL, &destination);
+	if (zu4_macos_render_rects(&source, &destination, width, height)) {
+		if (source.w == 176) {
+			SDL_Rect frame = { destination.x - 2, destination.y - 2, destination.w + 4, destination.h + 4 };
+			SDL_SetRenderDrawColor(renderer, 64, 68, 82, 255);
+			SDL_RenderDrawRect(renderer, &frame);
+		}
+		SDL_RenderCopy(renderer, texture, &source, &destination);
 	} else {
 		SDL_RenderCopy(renderer, texture, NULL, NULL);
 	}
@@ -138,6 +143,7 @@ void zu4_video_init() {
 	zu4_ios_setup_ui(window);
 #endif
 #ifdef ZU4_MACOS
+	SDL_StopTextInput();
 	zu4_macos_setup_ui(window);
 #endif
 }

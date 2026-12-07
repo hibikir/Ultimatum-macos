@@ -352,22 +352,6 @@ struct UltimatumBottomBarView: View {
                 .truncationMode(.tail)
 
             Spacer()
-
-            if model.hasGame && isGameplayMode {
-                HStack(spacing: 10) {
-                    Text("\(moonPhaseSymbol(model.trammelPhase))\(moonPhaseSymbol(model.feluccaPhase))")
-                        .help("Moons: Trammel (\(moonPhaseName(model.trammelPhase))), Felucca (\(moonPhaseName(model.feluccaPhase)))")
-                    Label(model.windDirName, systemImage: "wind")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                    Label("\(model.food)", systemImage: "fork.knife")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(model.food < 100 ? .orange : .secondary)
-                    Label("\(model.gold)g", systemImage: "dollarsign.circle")
-                        .font(.caption2.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-            }
         }
         .padding(.horizontal, 12)
         .frame(height: 26)

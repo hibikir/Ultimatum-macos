@@ -113,6 +113,7 @@ CXXSRCS := \
 	src/tileview.cpp \
 	src/topicjournal.cpp \
 	src/u4.cpp \
+	src/u4_codex.cpp \
 	src/view.cpp \
 	src/xml.cpp
 
@@ -121,7 +122,8 @@ OBJCXXSRCS := \
 
 SWIFTSRCS := \
 	macos/UltimatumJournalView.swift \
-	macos/UltimatumDesktopUI.swift
+	macos/UltimatumDesktopUI.swift \
+	macos/UltimatumCodexView.swift
 
 COBJS := $(addprefix $(OBJ_DIR)/,$(CSRCS:.c=.o))
 CXXOBJS := $(addprefix $(OBJ_DIR)/,$(CXXSRCS:.cpp=.o))

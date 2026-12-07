@@ -20,9 +20,11 @@ void zu4_swift_journal_focus_search(void);
 void zu4_swift_ui_refresh(void);
 void zu4_macos_return_focus_to_game(void);
 void zu4_macos_toggle_sidebar(void);
+int zu4_macos_is_classic_layout(void);
+void zu4_macos_toggle_classic_layout(void);
 }
 
-static const CGFloat kSidebarWidthPoints = 380.0;
+static const CGFloat kSidebarWidthPoints = 400.0;
 static const CGFloat kBottomBarHeightPoints = 76.0;
 
 static SDL_Window *g_sdlWindow = NULL;
@@ -30,9 +32,13 @@ static NSWindow *g_nsWindow = nil;
 static NSView *g_sidebarContainer = nil;
 static NSView *g_sidebarDivider = nil;
 static NSView *g_bottomBarContainer = nil;
+static NSMenuItem *g_classicLayoutMenuItem = nil;
+static NSMenuItem *g_globalHintsMenuItem = nil;
 static id g_eventMonitor = nil;
 static id g_menuTarget = nil;
 static BOOL g_sidebarVisible = YES;
+static BOOL g_classicLayout = NO;
+static BOOL g_viewportCropped = NO;
 static BOOL g_journalRefreshScheduled = NO;
 static BOOL g_uiRefreshScheduled = NO;
 static NSRect g_gameRectPoints = NSZeroRect;
@@ -40,6 +46,29 @@ static NSRect g_gameRectPoints = NSZeroRect;
 static CGFloat currentSidebarWidth(CGFloat totalWidth) {
     if (!g_sidebarVisible) return 0.0;
     return MIN(kSidebarWidthPoints, MAX(280.0, totalWidth * 0.40));
+}
+
+static void recomputeGameRect(void) {
+    if (!g_nsWindow) return;
+    NSView *content = g_nsWindow.contentView;
+    if (!content) return;
+    NSRect bounds = content.bounds;
+    CGFloat sideW = currentSidebarWidth(bounds.size.width);
+    CGFloat leftW = MAX(200.0, bounds.size.width - sideW);
+
+    CGFloat pad = g_viewportCropped ? 12.0 : 0.0;
+    CGFloat availW = MAX(64.0, leftW - pad * 2.0);
+    CGFloat availH = MAX(64.0, bounds.size.height - kBottomBarHeightPoints - pad * 2.0);
+    const CGFloat targetAspect = g_viewportCropped ? 1.0 : (320.0 / 200.0);
+    CGFloat destW = availW;
+    CGFloat destH = destW / targetAspect;
+    if (destH > availH) {
+        destH = availH;
+        destW = destH * targetAspect;
+    }
+    CGFloat originX = (leftW - destW) * 0.5;
+    CGFloat originY = kBottomBarHeightPoints + (bounds.size.height - kBottomBarHeightPoints - destH) * 0.5;
+    g_gameRectPoints = NSMakeRect(originX, originY, destW, destH);
 }
 
 static void layoutChromeViews(void) {
@@ -62,19 +91,7 @@ static void layoutChromeViews(void) {
         g_bottomBarContainer.frame = NSMakeRect(0, 0, leftW, kBottomBarHeightPoints);
     }
 
-    // Recompute game viewport rectangle in AppKit bottom-left points.
-    CGFloat availW = leftW;
-    CGFloat availH = MAX(64.0, bounds.size.height - kBottomBarHeightPoints);
-    const CGFloat targetAspect = 320.0 / 200.0;
-    CGFloat destW = availW;
-    CGFloat destH = destW / targetAspect;
-    if (destH > availH) {
-        destH = availH;
-        destW = destH * targetAspect;
-    }
-    CGFloat originX = (availW - destW) * 0.5;
-    CGFloat originY = kBottomBarHeightPoints + (availH - destH) * 0.5;
-    g_gameRectPoints = NSMakeRect(originX, originY, destW, destH);
+    recomputeGameRect();
 }
 
 static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
@@ -82,12 +99,22 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
     if (!NSPointInRect(pt, g_gameRectPoints)) return NO;
     double u = (pt.x - g_gameRectPoints.origin.x) / g_gameRectPoints.size.width;
     double v = 1.0 - (pt.y - g_gameRectPoints.origin.y) / g_gameRectPoints.size.height;
-    int gx = (int)(u * 320.0);
-    int gy = (int)(v * 200.0);
-    if (gx < 0) gx = 0;
-    if (gx > 319) gx = 319;
-    if (gy < 0) gy = 0;
-    if (gy > 199) gy = 199;
+    int gx, gy;
+    if (g_viewportCropped) {
+        gx = 8 + (int)(u * 176.0);
+        gy = 8 + (int)(v * 176.0);
+        if (gx < 8) gx = 8;
+        if (gx > 183) gx = 183;
+        if (gy < 8) gy = 8;
+        if (gy > 183) gy = 183;
+    } else {
+        gx = (int)(u * 320.0);
+        gy = (int)(v * 200.0);
+        if (gx < 0) gx = 0;
+        if (gx > 319) gx = 319;
+        if (gy < 0) gy = 0;
+        if (gy > 199) gy = 199;
+    }
     *outGx = gx;
     *outGy = gy;
     return YES;
@@ -95,6 +122,8 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
 
 @interface Zu4MacMenuTarget : NSObject
 - (void)toggleJournal:(id)sender;
+- (void)toggleClassicLayout:(id)sender;
+- (void)toggleGlobalTopicHints:(id)sender;
 - (void)newNote:(id)sender;
 - (void)searchJournal:(id)sender;
 - (void)focusGame:(id)sender;
@@ -105,6 +134,20 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
 - (void)toggleJournal:(id)sender {
     (void)sender;
     zu4_macos_toggle_sidebar();
+}
+
+- (void)toggleClassicLayout:(id)sender {
+    (void)sender;
+    zu4_macos_toggle_classic_layout();
+}
+
+- (void)toggleGlobalTopicHints:(id)sender {
+    (void)sender;
+    int next = zu4_desktop_global_topic_hints_enabled() ? 0 : 1;
+    zu4_desktop_set_global_topic_hints(next);
+    if (g_globalHintsMenuItem) {
+        g_globalHintsMenuItem.state = next ? NSControlStateValueOn : NSControlStateValueOff;
+    }
 }
 
 - (void)newNote:(id)sender {
@@ -138,9 +181,11 @@ static void installMacMenuBar(void) {
     }
 
     BOOL hasEditMenu = NO;
+    BOOL hasViewMenu = NO;
     BOOL hasJournalMenu = NO;
     for (NSMenuItem *item in mainMenu.itemArray) {
         if ([item.title isEqualToString:@"Edit"]) hasEditMenu = YES;
+        if ([item.title isEqualToString:@"View"]) hasViewMenu = YES;
         if ([item.title isEqualToString:@"Journal"]) hasJournalMenu = YES;
     }
 
@@ -158,15 +203,41 @@ static void installMacMenuBar(void) {
         [mainMenu addItem:editItem];
     }
 
+    if (!hasViewMenu && g_menuTarget) {
+        NSMenuItem *viewItem = [[NSMenuItem alloc] initWithTitle:@"View" action:nil keyEquivalent:@""];
+        NSMenu *viewMenu = [[NSMenu alloc] initWithTitle:@"View"];
+
+        NSMenuItem *classicItem = [[NSMenuItem alloc] initWithTitle:@"Classic 320×200 Layout"
+                                                             action:@selector(toggleClassicLayout:)
+                                                      keyEquivalent:@"l"];
+        classicItem.target = g_menuTarget;
+        classicItem.state = g_classicLayout ? NSControlStateValueOn : NSControlStateValueOff;
+        g_classicLayoutMenuItem = classicItem;
+        [viewMenu addItem:classicItem];
+
+        NSMenuItem *sidebarItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Side Panel"
+                                                             action:@selector(toggleJournal:)
+                                                      keyEquivalent:@"j"];
+        sidebarItem.target = g_menuTarget;
+        [viewMenu addItem:sidebarItem];
+
+        [viewMenu addItem:[NSMenuItem separatorItem]];
+
+        NSMenuItem *globalHintsItem = [[NSMenuItem alloc] initWithTitle:@"Match All Discovered Words in Dialogue"
+                                                                 action:@selector(toggleGlobalTopicHints:)
+                                                          keyEquivalent:@""];
+        globalHintsItem.target = g_menuTarget;
+        globalHintsItem.state = zu4_desktop_global_topic_hints_enabled() ? NSControlStateValueOn : NSControlStateValueOff;
+        g_globalHintsMenuItem = globalHintsItem;
+        [viewMenu addItem:globalHintsItem];
+
+        viewItem.submenu = viewMenu;
+        [mainMenu addItem:viewItem];
+    }
+
     if (!hasJournalMenu && g_menuTarget) {
         NSMenuItem *journalItem = [[NSMenuItem alloc] initWithTitle:@"Journal" action:nil keyEquivalent:@""];
         NSMenu *journalMenu = [[NSMenu alloc] initWithTitle:@"Journal"];
-
-        NSMenuItem *toggleItem = [[NSMenuItem alloc] initWithTitle:@"Toggle Journal Sidebar"
-                                                            action:@selector(toggleJournal:)
-                                                     keyEquivalent:@"j"];
-        toggleItem.target = g_menuTarget;
-        [journalMenu addItem:toggleItem];
 
         NSMenuItem *newNoteItem = [[NSMenuItem alloc] initWithTitle:@"New Note"
                                                              action:@selector(newNote:)
@@ -208,9 +279,24 @@ void zu4_macos_toggle_sidebar(void) {
     }
 }
 
+int zu4_macos_is_classic_layout(void) {
+    return g_classicLayout ? 1 : 0;
+}
+
+void zu4_macos_toggle_classic_layout(void) {
+    g_classicLayout = !g_classicLayout;
+    if (g_classicLayoutMenuItem) {
+        g_classicLayoutMenuItem.state = g_classicLayout ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    g_viewportCropped = (!g_classicLayout && zu4_desktop_should_crop_world() != 0);
+    recomputeGameRect();
+    zu4_macos_journal_notify_changed();
+}
+
 void zu4_macos_setup_ui(SDL_Window *window) {
     if (!window) return;
     g_sdlWindow = window;
+    SDL_StopTextInput();
 
     SDL_SysWMinfo wmInfo;
     SDL_VERSION(&wmInfo.version);
@@ -313,6 +399,8 @@ void zu4_macos_teardown_ui(void) {
                                                         name:NSWindowDidResizeNotification
                                                       object:g_nsWindow];
     }
+    g_classicLayoutMenuItem = nil;
+    g_globalHintsMenuItem = nil;
     g_sidebarDivider = nil;
     g_bottomBarContainer = nil;
     g_sidebarContainer = nil;
@@ -320,8 +408,26 @@ void zu4_macos_teardown_ui(void) {
     g_sdlWindow = NULL;
 }
 
-int zu4_macos_game_rect(SDL_Rect *rect, int pixelWidth, int pixelHeight) {
-    if (!rect || pixelWidth <= 0 || pixelHeight <= 0) return 0;
+int zu4_macos_render_rects(SDL_Rect *srcRect, SDL_Rect *dstRect, int pixelWidth, int pixelHeight) {
+    if (!srcRect || !dstRect || pixelWidth <= 0 || pixelHeight <= 0) return 0;
+
+    BOOL shouldCrop = (!g_classicLayout && zu4_desktop_should_crop_world() != 0);
+    if (shouldCrop != g_viewportCropped) {
+        g_viewportCropped = shouldCrop;
+        recomputeGameRect();
+    }
+
+    if (g_viewportCropped) {
+        srcRect->x = 8;
+        srcRect->y = 8;
+        srcRect->w = 176;
+        srcRect->h = 176;
+    } else {
+        srcRect->x = 0;
+        srcRect->y = 0;
+        srcRect->w = 320;
+        srcRect->h = 200;
+    }
 
     double scaleX = 1.0;
     double scaleY = 1.0;
@@ -336,21 +442,24 @@ int zu4_macos_game_rect(SDL_Rect *rect, int pixelWidth, int pixelHeight) {
 
     if (g_gameRectPoints.size.width > 1.0 && g_gameRectPoints.size.height > 1.0 && winH > 0) {
         double topPoints = (double)winH - (g_gameRectPoints.origin.y + g_gameRectPoints.size.height);
-        rect->x = (int)(g_gameRectPoints.origin.x * scaleX + 0.5);
-        rect->y = (int)(topPoints * scaleY + 0.5);
-        rect->w = (int)(g_gameRectPoints.size.width * scaleX + 0.5);
-        rect->h = (int)(g_gameRectPoints.size.height * scaleY + 0.5);
+        dstRect->x = (int)(g_gameRectPoints.origin.x * scaleX + 0.5);
+        dstRect->y = (int)(topPoints * scaleY + 0.5);
+        dstRect->w = (int)(g_gameRectPoints.size.width * scaleX + 0.5);
+        dstRect->h = (int)(g_gameRectPoints.size.height * scaleY + 0.5);
         return 1;
     }
 
-    rect->x = 0;
-    rect->y = 0;
-    rect->w = pixelWidth;
-    rect->h = pixelHeight;
+    dstRect->x = 0;
+    dstRect->y = 0;
+    dstRect->w = pixelWidth;
+    dstRect->h = pixelHeight;
     return 1;
 }
 
 int zu4_macos_text_input_active(void) {
+    if (SDL_IsTextInputActive()) {
+        SDL_StopTextInput();
+    }
     if (!g_nsWindow) return 0;
     NSResponder *fr = g_nsWindow.firstResponder;
     if (!fr) return 0;

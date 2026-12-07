@@ -4616,6 +4616,13 @@ std::string gameGetVendorTopic(const std::string &context, const std::vector<std
     // Do not expose the script's hidden topic catalogue before discovery.
     (void)topics;
     return webReadPrompt("text", "Ask a topic", context, {{"\033", "Never mind"}}, maxLength, true);
+#elif defined(ZU4_MACOS)
+    (void)context;
+    zu4_desktop_conv_set_vendor_topics(topics);
+    std::string res = ReadStringController::get(maxLength, TEXT_AREA_X + c->col, TEXT_AREA_Y + c->line);
+    zu4_desktop_conv_clear_prompt();
+    zu4_desktop_conv_append_turn(true, res.empty() ? "Never mind" : res);
+    return res;
 #else
     (void)context;
     (void)topics;
@@ -4651,7 +4658,10 @@ void gameObserveVendorDialogue(const std::string &text) {
 #elif defined(ZU4_WEB)
     webJournalDialogue(text,nullptr);
 #elif defined(ZU4_MACOS)
-    if (!text.empty()) zu4_desktop_journal_dialogue(text, nullptr);
+    if (!text.empty()) {
+        zu4_desktop_journal_dialogue(text, nullptr);
+        zu4_desktop_conv_append_turn(false, text, "", true);
+    }
 #else
     (void)text;
 #endif
@@ -4688,6 +4698,52 @@ char gameGetVendorChoice(const std::string &options, const std::string &context,
     std::vector<WebPromptOption> choices = webVendorOptions(options, names, continuation, allowCancel);
     std::string answer = webReadPrompt("choice", continuation ? "Continue" : "Shop", context, choices);
     return answer.empty() ? '\033' : answer[0];
+#elif defined(ZU4_MACOS)
+    (void)context;
+    (void)compactPresentation;
+    (void)controlsOnly;
+    if (continuation) {
+        zu4_desktop_conv_set_choices({{" ", "Continue"}}, false);
+        char ch = ReadChoiceController::get(options);
+        zu4_desktop_conv_clear_prompt();
+        return ch;
+    }
+    std::string keys;
+    for (unsigned char key : options) {
+        if (key > 32 && key < 127 && keys.find(key) == std::string::npos) keys += (char)key;
+    }
+    if (keys == "yn") {
+        zu4_desktop_conv_set_yesno(nullptr);
+        char ch = ReadChoiceController::get(options);
+        zu4_desktop_conv_clear_prompt();
+        if (ch == 'y') zu4_desktop_conv_append_turn(true, "Yes");
+        else if (ch == 'n') zu4_desktop_conv_append_turn(true, "No");
+        return ch;
+    }
+    std::vector<std::pair<std::string, std::string>> choices;
+    for (char key : keys) {
+        std::string label(1, (char)toupper((unsigned char)key));
+        size_t optionIndex = options.find(key);
+        if (optionIndex < names.size() && !names[optionIndex].empty()) label = names[optionIndex];
+        if (keys == "bs") label = (key == 'b') ? "Buy" : "Sell";
+        else if (keys == "fa") label = (key == 'f') ? "Food" : "Ale";
+        choices.push_back({std::string(1, key), label});
+    }
+    if (allowCancel) {
+        choices.push_back({"\033", "Cancel"});
+    }
+    zu4_desktop_conv_set_choices(choices, allowCancel);
+    char ch = ReadChoiceController::get(options);
+    zu4_desktop_conv_clear_prompt();
+    for (const auto &item : choices) {
+        if (!item.first.empty() && item.first[0] == ch) {
+            if (ch != '\033' && !isspace((unsigned char)ch)) {
+                zu4_desktop_conv_append_turn(true, item.second);
+            }
+            break;
+        }
+    }
+    return ch;
 #else
     (void)context;
     (void)continuation;
@@ -4727,6 +4783,15 @@ int gameGetAmountInput(int maxDigits, const std::string &context) {
     std::string answer = webReadPrompt("amount", "Choose an amount", context +
         "\n\nGold carried: " + std::to_string(c->saveGame->gold), {{"\033", "Cancel"}}, maxDigits, true, &cancelled);
     return cancelled ? -1 : atoi(answer.c_str());
+#elif defined(ZU4_MACOS)
+    (void)context;
+    zu4_desktop_conv_set_amount(nullptr, maxDigits);
+    int val = ReadIntController::get(maxDigits, TEXT_AREA_X + c->col, TEXT_AREA_Y + c->line);
+    zu4_desktop_conv_clear_prompt();
+    if (val >= 0) {
+        zu4_desktop_conv_append_turn(true, std::to_string(val));
+    }
+    return val;
 #else
     (void)context;
     return ReadIntController::get(maxDigits, TEXT_AREA_X + c->col, TEXT_AREA_Y + c->line);
@@ -6311,11 +6376,14 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_MACOS
     std::string desktopTranscript;
     std::string desktopTopic = "Introduction";
+    zu4_desktop_conv_begin(talker);
 #endif
     while (conv.state != Conversation::DONE) {
         // TODO: instead of calculating linesused again, cache the
         // result in person.cpp somewhere.
+#if !defined(ZU4_IOS) && !defined(ZU4_WEB) && !defined(ZU4_MACOS)
         int linesused = linecount(conv.reply.front(), TEXT_AREA_W);
+#endif
         screenMessage("%s", conv.reply.front().c_str());
 #ifdef ZU4_WEB
         webTranscript += conv.reply.front();
@@ -6343,6 +6411,15 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_WEB
             webReadPrompt("choice", "Conversation", webTranscript, {{"\r", "Continue"}});
             webTranscript.clear();
+#elif defined(ZU4_MACOS)
+            if (!desktopTranscript.empty()) {
+                zu4_desktop_journal_dialogue(desktopTranscript, talker, desktopTopic);
+                zu4_desktop_conv_append_turn(false, desktopTranscript);
+                desktopTranscript.clear();
+            }
+            zu4_desktop_conv_set_choices({{" ", "Continue"}}, false);
+            ReadChoiceController::get("");
+            zu4_desktop_conv_clear_prompt();
 #else
             ReadChoiceController::get("");
 #endif
@@ -6354,6 +6431,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_MACOS
         if (!desktopTranscript.empty()) {
             zu4_desktop_journal_dialogue(desktopTranscript, talker, desktopTopic);
+            zu4_desktop_conv_append_turn(false, desktopTranscript);
             desktopTranscript.clear();
         }
 #endif
@@ -6389,12 +6467,14 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
         if (showPrompt) {
             std::string prompt = talker->getPrompt(&conv);
             if (!prompt.empty()) {
-#if !defined(ZU4_IOS) && !defined(ZU4_WEB)
+#if !defined(ZU4_IOS) && !defined(ZU4_WEB) && !defined(ZU4_MACOS)
                 if (linesused + linecount(prompt, TEXT_AREA_W) > TEXT_AREA_H) {
                     ReadChoiceController::get("");
                 }
 #elif defined(ZU4_IOS)
                 mobileTranscript += "\n" + prompt;
+#elif defined(ZU4_MACOS)
+                zu4_desktop_conv_set_prompt_hint(prompt);
 #else
                 webTranscript += "\n" + prompt;
 #endif
@@ -6452,21 +6532,45 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
             webTranscript.clear();
 #else
 #ifdef ZU4_MACOS
-            if (conv.state == Conversation::TALK) {
-                std::vector<std::string> validKeywords;
-                if (talker->getDialogue()) {
-                    validKeywords = talker->getDialogue()->getKeywords();
+            if (conv.state == Conversation::ASK || conv.state == Conversation::ASKYESNO) {
+                zu4_desktop_conv_set_yesno(talker);
+                int yn = ReadChoiceController::get("yn");
+                zu4_desktop_conv_clear_prompt();
+                conv.playerInput = (yn == 'y') ? "yes" : "no";
+                screenMessage("%s\n", (yn == 'y') ? "es" : "o");
+                zu4_desktop_conv_append_turn(true, (yn == 'y') ? "Yes" : "No");
+            } else if (conv.state == Conversation::GIVEBEGGAR) {
+                zu4_desktop_conv_set_amount(talker, maxlen);
+                conv.playerInput = gameGetInput(maxlen);
+                zu4_desktop_conv_clear_prompt();
+                if (!conv.playerInput.empty()) {
+                    zu4_desktop_conv_append_turn(true, conv.playerInput + " gold");
                 }
-                Virtue companionVirtue;
-                bool canJoin = c->party && c->party->canPersonJoin(talker->getName(), &companionVirtue);
-                zu4_desktop_journal_set_conversation(
-                    talker, validKeywords,
-                    talker->getNpcType() == NPC_HAWKWIND,
-                    talker->getNpcType() == NPC_TALKER_BEGGAR,
-                    canJoin);
+            } else {
+                if (conv.state == Conversation::TALK) {
+                    std::vector<std::string> validKeywords;
+                    if (talker->getDialogue()) {
+                        validKeywords = talker->getDialogue()->getKeywords();
+                    }
+                    Virtue companionVirtue;
+                    bool canJoin = c->party && c->party->canPersonJoin(talker->getName(), &companionVirtue);
+                    zu4_desktop_journal_set_conversation(
+                        talker, validKeywords,
+                        talker->getNpcType() == NPC_HAWKWIND,
+                        talker->getNpcType() == NPC_TALKER_BEGGAR,
+                        canJoin);
+                }
+                conv.playerInput = gameGetInput(maxlen);
+                zu4_desktop_conv_clear_prompt();
+                if (!conv.playerInput.empty()) {
+                    zu4_desktop_conv_mark_asked(conv.playerInput);
+                    std::string shown = conv.playerInput;
+                    shown[0] = (char)toupper((unsigned char)shown[0]);
+                    zu4_desktop_conv_append_turn(true, shown);
+                } else {
+                    zu4_desktop_conv_append_turn(true, "Goodbye");
+                }
             }
-            conv.playerInput = gameGetInput(maxlen);
-            zu4_desktop_journal_clear_conversation();
             desktopTopic = conv.playerInput;
 #else
             conv.playerInput = gameGetInput(maxlen);
@@ -6497,6 +6601,18 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
                 {{"y", "Yes"}, {"n", "No"}});
             int choice = answer.empty() ? 'n' : answer[0];
             webTranscript.clear();
+#elif defined(ZU4_MACOS)
+            int choice;
+            if (conv.state == Conversation::CONFIRMATION) {
+                zu4_desktop_conv_set_yesno(talker);
+                choice = ReadChoiceController::get("yn");
+                zu4_desktop_conv_clear_prompt();
+                zu4_desktop_conv_append_turn(true, (choice == 'y') ? "Yes" : "No");
+            } else {
+                zu4_desktop_conv_set_choices({{" ", "Continue"}}, false);
+                choice = ReadChoiceController::get("");
+                zu4_desktop_conv_clear_prompt();
+            }
 #else
             int choice = ReadChoiceController::get("");
 #endif
@@ -6541,7 +6657,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #endif
     }
 #ifdef ZU4_MACOS
-    zu4_desktop_journal_clear_conversation();
+    zu4_desktop_conv_end();
 #endif
 #ifdef ZU4_IOS
     if (!mobileTranscript.empty()) {

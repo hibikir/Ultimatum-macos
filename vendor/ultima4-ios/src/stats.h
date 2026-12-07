@@ -47,6 +47,7 @@ public:
     StatsArea();
 
     void setView(StatsView view);
+    StatsView getView() const { return view; }
 
     void clear();
     void prevItem();

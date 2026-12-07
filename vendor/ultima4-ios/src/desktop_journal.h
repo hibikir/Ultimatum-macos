@@ -5,6 +5,7 @@
 
 #ifdef __cplusplus
 #include <string>
+#include <utility>
 #include <vector>
 struct Person;
 
@@ -27,11 +28,36 @@ void zu4_desktop_journal_set_conversation(Person *talker,
                                           bool canJoin);
 void zu4_desktop_journal_clear_conversation(void);
 void zu4_desktop_journal_notify_location(void);
+
+/* Live message log & active conversation lifecycle (NPCs and Vendors). */
+void zu4_desktop_log_message(const char *text);
+void zu4_desktop_conv_begin(Person *talker, const std::string &overrideSpeaker = "");
+void zu4_desktop_conv_append_turn(bool isPlayer,
+                                  const std::string &text,
+                                  const std::string &speakerOverride = "",
+                                  bool preserveLineBreaks = false);
+void zu4_desktop_conv_mark_asked(const std::string &keyword);
+void zu4_desktop_conv_set_prompt_hint(const std::string &hint);
+void zu4_desktop_conv_set_yesno(Person *talker);
+void zu4_desktop_conv_set_amount(Person *talker, int maxDigits);
+void zu4_desktop_conv_set_choices(const std::vector<std::pair<std::string, std::string>> &choices,
+                                  bool lastIsDismiss = false);
+void zu4_desktop_conv_set_vendor_topics(const std::vector<std::string> &validTopics);
+void zu4_desktop_conv_clear_prompt(void);
+void zu4_desktop_conv_end(void);
 #endif
 
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+typedef enum Zu4DesktopConvPrompt {
+    ZU4_CONV_PROMPT_NONE = 0,
+    ZU4_CONV_PROMPT_TOPICS,
+    ZU4_CONV_PROMPT_YESNO,
+    ZU4_CONV_PROMPT_CHOICES,
+    ZU4_CONV_PROMPT_AMOUNT
+} Zu4DesktopConvPrompt;
 
 typedef struct Zu4DesktopPassage {
     int index;
@@ -42,6 +68,7 @@ typedef struct Zu4DesktopPassage {
     const char *kind;
     const char *topic;
     int favorite;
+    int isQuestClue;
     uint64_t noteId;
 } Zu4DesktopPassage;
 
@@ -54,12 +81,28 @@ typedef struct Zu4DesktopNote {
 typedef struct Zu4DesktopTopic {
     const char *keyword;
     const char *title;
+    int isContextual;
+    int isDismiss;
+    int alreadyAsked;
 } Zu4DesktopTopic;
 
 typedef struct Zu4DesktopKnownWord {
     const char *word;
     const char *source;
 } Zu4DesktopKnownWord;
+
+typedef struct Zu4DesktopLogEntry {
+    uint64_t id;
+    int kind; /* 0 = normal message, 1 = conversation summary */
+    const char *text;
+} Zu4DesktopLogEntry;
+
+typedef struct Zu4DesktopConvTurn {
+    uint64_t id;
+    int isPlayer;
+    const char *speaker;
+    const char *text;
+} Zu4DesktopConvTurn;
 
 int zu4_desktop_journal_is_writable(void);
 int zu4_desktop_journal_passage_count(void);
@@ -78,9 +121,23 @@ int zu4_desktop_journal_known_word_at(int index, Zu4DesktopKnownWord *out);
 int zu4_desktop_journal_active_topic_count(void);
 int zu4_desktop_journal_active_topic_at(int index, Zu4DesktopTopic *out);
 const char *zu4_desktop_journal_active_speaker(void);
+const char *zu4_desktop_conv_appearance(void);
+
+int zu4_desktop_log_count(void);
+int zu4_desktop_log_at(int index, Zu4DesktopLogEntry *out);
+
+int zu4_desktop_conv_active(void);
+int zu4_desktop_conv_prompt_mode(void);
+int zu4_desktop_conv_amount_max_digits(void);
+const char *zu4_desktop_conv_prompt_hint(void);
+int zu4_desktop_conv_turn_count(void);
+int zu4_desktop_conv_turn_at(int index, Zu4DesktopConvTurn *out);
 
 int zu4_desktop_world_location(char *buffer, int capacity);
+int zu4_desktop_global_topic_hints_enabled(void);
+void zu4_desktop_set_global_topic_hints(int enabled);
 void zu4_desktop_submit_topic(const char *keyword);
+void zu4_desktop_submit_choice(const char *keyStr);
 
 #ifdef __cplusplus
 }

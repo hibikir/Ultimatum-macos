@@ -36,6 +36,7 @@
 #include "portal.h"
 #include "savegame.h"
 #include "spell.h"
+#include "stats.h"
 #include "textview.h"
 #include "tile.h"
 #include "weapon.h"
@@ -905,6 +906,23 @@ void zu4_desktop_get_game_state(Zu4DesktopGameState *out) {
 
     for (int r = 0; r < REAG_MAX; ++r) out->reagents[r] = sg->reagents[r];
     for (int s = 0; s < SPELL_MAX; ++s) out->mixtures[s] = sg->mixtures[s];
+}
+
+int zu4_desktop_should_crop_world(void) {
+    if (!game || !c || !c->location || !c->party) return 0;
+    Controller *ctrl = eventHandler ? eventHandler->getController() : NULL;
+    if (intro && ctrl == intro) return 0;
+    if (dynamic_cast<MenuController *>(ctrl) != NULL) return 0;
+
+    int vm = c->location->viewMode;
+    bool worldView = (vm == VIEW_NORMAL || vm == VIEW_DUNGEON ||
+                      vm == VIEW_GEM || vm == VIEW_RUNE || vm == VIEW_DEAD);
+    if (!worldView) return 0;
+
+    if (c->stats && c->stats->getView() != STATS_PARTY_OVERVIEW) {
+        return 0;
+    }
+    return 1;
 }
 
 const char *zu4_desktop_reagent_name(int index) {

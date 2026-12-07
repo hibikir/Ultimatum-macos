@@ -3,8 +3,11 @@
 
 #include "desktop_journal.h"
 #include "desktop_ui.h"
+#include "u4_codex.h"
 
 void zu4_macos_return_focus_to_game(void);
 void zu4_macos_toggle_sidebar(void);
+int zu4_macos_is_classic_layout(void);
+void zu4_macos_toggle_classic_layout(void);
 
 #endif /* ZU4_MACOS_BRIDGING_H */

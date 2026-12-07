@@ -30,8 +30,8 @@ typedef struct Zu4CodexVirtue {
     int index;            /* 0..7 */
     const char *name;
     const char *town;
-    const char *companion;
-    const char *stoneName;
+    const char *companion;    /* Empty until actually met or recruited */
+    const char *stoneName;    /* Empty until stone color heard or stone found */
     const char *mantra;       /* Empty until actually heard */
     const char *mantraSource;
     int hasRune;

@@ -123,7 +123,8 @@ OBJCXXSRCS := \
 SWIFTSRCS := \
 	macos/UltimatumJournalView.swift \
 	macos/UltimatumDesktopUI.swift \
-	macos/UltimatumCodexView.swift
+	macos/UltimatumCodexView.swift \
+	macos/UltimatumReferenceViews.swift
 
 COBJS := $(addprefix $(OBJ_DIR)/,$(CSRCS:.c=.o))
 CXXOBJS := $(addprefix $(OBJ_DIR)/,$(CXXSRCS:.cpp=.o))

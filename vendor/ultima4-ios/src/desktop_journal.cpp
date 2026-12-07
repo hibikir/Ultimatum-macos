@@ -731,18 +731,18 @@ void zu4_desktop_journal_set_conversation(Person *talker,
         if (kwLower == "look" && g_convHasStandardLook) {
             continue;
         }
+        // Dummy "give" and "join" exist on every NPC so the engine can refuse them;
+        // only expose them via the explicit isBeggar / canJoin checks below.
+        if (kwLower == "give" || kwLower == "join" || kwLower == "ojna") {
+            continue;
+        }
         bool isStandard = (kwLower == "name" || kwLower == "job" ||
                            kwLower == "heal" || kwLower == "health" || kwLower == "look");
-        bool isAction = (kwLower == "give" || kwLower == "join");
         std::string canon = canonicalU4Key(kwLower);
         bool asked = g_convAskedKeys.count(canon) > 0;
-        if (!isStandard && !isAction) {
+        if (!isStandard) {
             if (g_globalTopicHints && seenCanonicalKeys.insert(canon).second) {
                 contextual.push_back({kwLower, ch.title, true, false, asked});
-            }
-        } else if (isAction) {
-            if (seenCanonicalKeys.insert(canon).second) {
-                actions.push_back({kwLower, ch.title, true, false, asked});
             }
         } else {
             // Standard defaults (Name, Job, Health)

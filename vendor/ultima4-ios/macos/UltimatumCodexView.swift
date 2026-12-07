@@ -133,8 +133,8 @@ struct UltimatumCodexView: View {
                     guideBullet(
                         icon: "sparkles",
                         tint: .accentColor,
-                        title: "2. Master the Eight Virtues",
-                        body: "Each Virtue has a home town, a companion who can join you, a hidden Rune, a Mantra to learn from townsfolk, a Shrine for meditation, and a colored Stone inside a dungeon. Everything you learn fills in automatically below."
+                        title: "2. Master the Eight Virtues & Companions",
+                        body: "Each Virtue has a home town, a hidden Rune, a Mantra to learn from townsfolk, a Shrine, and a Stone. The other seven Virtue towns each have a hero of that class who can Join your party (1 party slot per Avatar level, up to 8)."
                     )
                     guideBullet(
                         icon: "wand.and.stars",
@@ -142,6 +142,26 @@ struct UltimatumCodexView: View {
                         title: "3. Magic, Moongates & Exploring",
                         body: "Mix (M) reagents into spell mixtures before you Cast (C). Blue Moongates open based on Trammel (where they appear) and Felucca (where they lead). Talk (T) to townsfolk and follow clues they mention."
                     )
+                    HStack(spacing: 6) {
+                        Button {
+                            zu4_macos_toggle_atlas()
+                        } label: {
+                            Label("Britannia Atlas (⌘M)", systemImage: "map")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+
+                        Button {
+                            zu4_macos_toggle_spellbook()
+                        } label: {
+                            Label("Spellbook (⌘B)", systemImage: "book.pages")
+                                .font(.caption)
+                        }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                    }
+                    .padding(.top, 2)
                 }
                 .padding(.top, 2)
             }
@@ -276,7 +296,7 @@ struct UltimatumCodexView: View {
                                     .foregroundStyle(.yellow)
                             }
                         }
-                        Text("\(v.town) · \(v.companion)")
+                        Text(v.companion.isEmpty ? v.town : "\(v.town) · \(v.companion)")
                             .font(.caption2)
                             .foregroundStyle(.secondary)
                     }
@@ -293,7 +313,7 @@ struct UltimatumCodexView: View {
                     }
 
                     statusPill("R", active: v.hasRune, tint: .cyan, help: "Rune of \(v.name)")
-                    statusPill("S", active: v.hasStone, tint: .purple, help: "\(v.stoneName) Stone")
+                    statusPill("S", active: v.hasStone, tint: .purple, help: v.stoneName.isEmpty ? "Virtue Stone" : "\(v.stoneName) Stone")
                     if !v.clues.isEmpty {
                         Text("\(v.clues.count)")
                             .font(.caption2.monospacedDigit())
@@ -312,10 +332,16 @@ struct UltimatumCodexView: View {
                     HStack(spacing: 8) {
                         factChip("Mantra", value: v.mantra.isEmpty ? "Unknown" : v.mantra, active: !v.mantra.isEmpty)
                         factChip("Rune", value: v.hasRune ? "Found" : "Not found", active: v.hasRune)
-                        factChip("\(v.stoneName) Stone", value: v.hasStone ? "Found" : "Not found", active: v.hasStone)
+                        factChip(v.stoneName.isEmpty ? "Stone" : "\(v.stoneName) Stone",
+                                 value: v.hasStone ? "Found" : "Not found", active: v.hasStone)
                     }
                     HStack(spacing: 8) {
-                        factChip("Companion", value: v.hasCompanion ? "\(v.companion) (Joined)" : v.companion, active: v.hasCompanion)
+                        let compText: String = {
+                            if v.companion.isEmpty { return "Not yet met" }
+                            if v.companion.hasSuffix("(You)") { return v.companion }
+                            return v.hasCompanion ? "\(v.companion) (Joined)" : v.companion
+                        }()
+                        factChip("Companion", value: compText, active: v.hasCompanion)
                         factChip("Shrine", value: v.isAvatar ? "Avatar ✓" : "Seeking", active: v.isAvatar)
                     }
 
@@ -340,11 +366,21 @@ struct UltimatumCodexView: View {
     // MARK: - Great Quest & World Lore
 
     private var greatQuestSection: some View {
-        let items = model.codexQuestItems.filter { $0.group == "Great Quest" }
+        let items = model.codexQuestItems.filter { $0.group == "Great Quest" && $0.discovered }
         return VStack(alignment: .leading, spacing: 6) {
-            sectionHeader("The Great Quest", count: nil, icon: "book.closed.fill")
-            ForEach(items) { item in
-                questItemCard(item)
+            sectionHeader("The Great Quest", count: items.isEmpty ? nil : items.count, icon: "book.closed.fill")
+            if items.isEmpty {
+                Text("Speak with Lord British and explore Britannia — major quest relics and mysteries will appear here as you learn of them.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(9)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color(nsColor: .controlBackgroundColor))
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+            } else {
+                ForEach(items) { item in
+                    questItemCard(item)
+                }
             }
         }
     }

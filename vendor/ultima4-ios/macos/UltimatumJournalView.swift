@@ -594,6 +594,22 @@ struct UltimatumJournalSidebarView: View {
             Spacer()
 
             Button {
+                zu4_macos_toggle_atlas()
+            } label: {
+                Image(systemName: "map")
+            }
+            .buttonStyle(.borderless)
+            .help("Atlas of Britannia & Moongates (⌘M)")
+
+            Button {
+                zu4_macos_toggle_spellbook()
+            } label: {
+                Image(systemName: "book.pages")
+            }
+            .buttonStyle(.borderless)
+            .help("Book of Mystic Wisdom / Spellbook (⌘B)")
+
+            Button {
                 zu4_macos_toggle_classic_layout()
             } label: {
                 Image(systemName: model.classicLayout ? "rectangle.split.2x1.fill" : "square.dashed")
@@ -827,12 +843,27 @@ struct UltimatumJournalSidebarView: View {
                         .foregroundStyle(.cyan)
                 }
                 Spacer(minLength: 4)
-                Text("\(liveMoonSymbol(uiModel.trammelPhase))\(liveMoonSymbol(uiModel.feluccaPhase))")
-                    .font(.caption)
-                    .fixedSize()
-                    .help("Moons: Trammel & Felucca")
+                Button {
+                    zu4_macos_toggle_atlas()
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("\(liveMoonSymbol(uiModel.trammelPhase))\(liveMoonSymbol(uiModel.feluccaPhase))")
+                            .font(.caption)
+                        Text("\(moongateTownName(uiModel.trammelPhase))→\(moongateTownName(uiModel.feluccaPhase))")
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(.cyan)
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Color.cyan.opacity(0.10))
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                }
+                .buttonStyle(.plain)
+                .fixedSize()
+                .help("Open Moongate: \(moongateTownName(uiModel.trammelPhase)) → \(moongateTownName(uiModel.feluccaPhase)) · Click for Atlas (⌘M)")
                 if !uiModel.windDirName.isEmpty {
-                    Text("Wind \(uiModel.windDirName)")
+                    Text(uiModel.windDirName)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                         .fixedSize()

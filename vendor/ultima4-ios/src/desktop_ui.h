@@ -92,9 +92,51 @@ void zu4_desktop_ui_tick(void);
 void zu4_desktop_get_ui_snapshot(Zu4DesktopUiSnapshot *out);
 void zu4_desktop_get_game_state(Zu4DesktopGameState *out);
 
+typedef struct Zu4DesktopLandmark {
+    char name[32];
+    char subtitle[32];
+    int kind; /* 0 = Castle/Keep, 1 = Virtue Town, 2 = Village, 3 = Dungeon */
+    int x;
+    int y;
+} Zu4DesktopLandmark;
+
+typedef struct Zu4DesktopAtlasState {
+    int hasWorld;
+    int mapWidth;
+    int mapHeight;
+    int playerX;
+    int playerY;
+    int inSubmap;
+    int trammelPhase;
+    int feluccaPhase;
+    int moongateX[8];
+    int moongateY[8];
+    char nearestLandmark[64];
+    char nearestSummary[96];
+    int landmarkCount;
+    Zu4DesktopLandmark landmarks[24];
+} Zu4DesktopAtlasState;
+
+typedef struct Zu4DesktopSpellInfo {
+    int index;
+    char letter;
+    char name[24];
+    int mp;
+    uint8_t reagentsMask;
+    char contextLabel[24];
+    char summary[96];
+    int mixedCount;
+    int canMixNow;
+} Zu4DesktopSpellInfo;
+
 /* Returns non-zero when the 11x11 world/dungeon/combat/gem viewport (176x176)
  * can be cropped cleanly without hiding menus, intro screens, or stats pickers. */
 int zu4_desktop_should_crop_world(void);
+
+/* Render the 256x256 cloth-map world terrain into RGBA8888 (256*256*4 bytes). */
+int zu4_desktop_world_map_rgba(uint8_t *rgbaOut, int maxBytes);
+void zu4_desktop_get_atlas_state(Zu4DesktopAtlasState *out);
+int zu4_desktop_get_spell_info(int index, Zu4DesktopSpellInfo *out);
 
 const char *zu4_desktop_reagent_name(int index);
 const char *zu4_desktop_spell_name(int index);

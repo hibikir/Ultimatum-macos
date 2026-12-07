@@ -29,6 +29,7 @@
 #include "mapmgr.h"
 #include "menu.h"
 #include "menuitem.h"
+#include "moongate.h"
 #include "names.h"
 #include "object.h"
 #include "person.h"
@@ -921,6 +922,269 @@ int zu4_desktop_should_crop_world(void) {
 
     if (c->stats && c->stats->getView() != STATS_PARTY_OVERVIEW) {
         return 0;
+    }
+    return 1;
+}
+
+static bool g_worldMapCached = false;
+static uint8_t g_worldMapRgba[256 * 256 * 4];
+
+static void clothColorForTile(const std::string &name, int x, int y,
+                              uint8_t &r, uint8_t &g, uint8_t &b) {
+    // Keep hidden Cove (136, 90) and hidden shrines disguised as normal terrain
+    // on the cloth-map overview so secrets stay unspoiled.
+    if (name == "shrine" || (x == 136 && y == 90)) {
+        r = 104; g = 132; b = 74;
+        return;
+    }
+    if (name == "sea") {
+        r = 25; g = 45; b = 72;
+    } else if (name == "water") {
+        r = 35; g = 64; b = 98;
+    } else if (name == "shallows") {
+        r = 52; g = 96; b = 130;
+    } else if (name == "swamp") {
+        r = 76; g = 96; b = 72;
+    } else if (name == "grass") {
+        r = 108; g = 138; b = 76;
+    } else if (name == "brush") {
+        r = 86; g = 114; b = 62;
+    } else if (name == "forest") {
+        r = 54; g = 86; b = 46;
+    } else if (name == "hills") {
+        r = 142; g = 124; b = 82;
+    } else if (name == "mountains") {
+        r = 106; g = 99; b = 90;
+    } else if (name == "lava_field" || name == "fire_field") {
+        r = 172; g = 58; b = 38;
+    } else if (name == "bridge" || name == "bridge_pieces") {
+        r = 158; g = 126; b = 84;
+    } else if (name == "dungeon") {
+        r = 66; g = 46; b = 38;
+    } else if (name == "city" || name == "town" || name == "castle" ||
+               name == "lcb_west" || name == "lcb_entrance" || name == "lcb_east" ||
+               name == "ruins") {
+        r = 216; g = 186; b = 112;
+    } else {
+        r = 104; g = 132; b = 74;
+    }
+}
+
+int zu4_desktop_world_map_rgba(uint8_t *rgbaOut, int maxBytes) {
+    const int needed = 256 * 256 * 4;
+    if (!rgbaOut || maxBytes < needed || !mapMgr) return 0;
+
+    if (!g_worldMapCached) {
+        Map *world = mapMgr->get(MAP_WORLD);
+        if (!world || world->width != 256 || world->height != 256) return 0;
+        for (int y = 0; y < 256; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                Coords pos = { x, y, 0 };
+                MapTile *mt = world->tileAt(pos, WITHOUT_OBJECTS);
+                const Tile *tile = mt ? mt->getTileType() : NULL;
+                std::string name = tile ? tile->getName() : "sea";
+                uint8_t r = 25, g = 45, b = 72;
+                clothColorForTile(name, x, y, r, g, b);
+                size_t idx = (size_t)(y * 256 + x) * 4;
+                g_worldMapRgba[idx + 0] = r;
+                g_worldMapRgba[idx + 1] = g;
+                g_worldMapRgba[idx + 2] = b;
+                g_worldMapRgba[idx + 3] = 255;
+            }
+        }
+        g_worldMapCached = true;
+    }
+
+    memcpy(rgbaOut, g_worldMapRgba, (size_t)needed);
+    return 1;
+}
+
+static const struct {
+    const char *name;
+    const char *subtitle;
+    int kind;
+    int x;
+    int y;
+} kClothMapLandmarks[] = {
+    // Castles & Keeps (from the 1985 cloth map)
+    { "Castle Britannia", "Lord British & Hawkwind", 0,  86, 107 },
+    { "Lycaeum",          "Keep of Truth",           0, 218, 107 },
+    { "Empath Abbey",     "Keep of Love",            0,  28,  50 },
+    { "Serpent's Hold",   "Keep of Courage",         0, 146, 241 },
+    // The Eight Virtue Towns
+    { "Moonglow",         "Honesty · Gate 0",        1, 232, 135 },
+    { "Britain",          "Compassion · Gate 1",     1,  82, 106 },
+    { "Jhelom",           "Valor · Gate 2",          1,  36, 222 },
+    { "Yew",              "Justice · Gate 3",        1,  58,  43 },
+    { "Minoc",            "Sacrifice · Gate 4",      1, 159,  20 },
+    { "Trinsic",          "Honor · Gate 5",          1, 106, 184 },
+    { "Skara Brae",       "Spirituality · Gate 6",   1,  22, 128 },
+    { "Magincia",         "Humility · Gate 7",       1, 187, 169 },
+    // Villages on the cloth map (hidden Cove intentionally excluded)
+    { "Paws",             "Village",                 2,  98, 145 },
+    { "Buccaneer's Den",  "Island Village",          2, 136, 158 },
+    { "Vesper",           "Desert Village",          2, 201,  59 },
+    // Major Dungeons on the cloth map
+    { "Deceit",           "Dungeon",                 3, 240,  73 },
+    { "Despise",          "Dungeon",                 3,  91,  67 },
+    { "Destard",          "Dungeon",                 3,  72, 168 },
+    { "Wrong",            "Dungeon",                 3, 126,  20 },
+    { "Covetous",         "Dungeon",                 3, 156,  27 },
+    { "Shame",            "Dungeon",                 3,  58, 102 },
+    { "Hythloth",         "Dungeon",                 3, 239, 240 }
+};
+
+static const char *compassDir8(int dx, int dy) {
+    if (dx == 0 && dy == 0) return "";
+    double adx = dx < 0 ? -dx : dx;
+    double ady = dy < 0 ? -dy : dy;
+    if (ady > adx * 2.0) return dy < 0 ? "N" : "S";
+    if (adx > ady * 2.0) return dx < 0 ? "W" : "E";
+    if (dy < 0 && dx > 0) return "NE";
+    if (dy < 0 && dx < 0) return "NW";
+    if (dy > 0 && dx > 0) return "SE";
+    return "SW";
+}
+
+void zu4_desktop_get_atlas_state(Zu4DesktopAtlasState *out) {
+    if (!out) return;
+    memset(out, 0, sizeof(*out));
+    out->mapWidth = 256;
+    out->mapHeight = 256;
+
+    const int nLandmarks = (int)(sizeof(kClothMapLandmarks) / sizeof(kClothMapLandmarks[0]));
+    out->landmarkCount = nLandmarks;
+    for (int i = 0; i < nLandmarks && i < 24; ++i) {
+        snprintf(out->landmarks[i].name, sizeof(out->landmarks[i].name), "%s", kClothMapLandmarks[i].name);
+        snprintf(out->landmarks[i].subtitle, sizeof(out->landmarks[i].subtitle), "%s", kClothMapLandmarks[i].subtitle);
+        out->landmarks[i].kind = kClothMapLandmarks[i].kind;
+        out->landmarks[i].x = kClothMapLandmarks[i].x;
+        out->landmarks[i].y = kClothMapLandmarks[i].y;
+    }
+
+    for (int p = 0; p < 8; ++p) {
+        Coords *mc = moongateGetGateCoordsForPhase(p);
+        if (mc) {
+            out->moongateX[p] = mc->x;
+            out->moongateY[p] = mc->y;
+        }
+    }
+
+    if (!c || !c->location || !c->saveGame) return;
+
+    // Walk up location stack to find the player's overworld position
+    Location *worldLoc = c->location;
+    while (worldLoc && worldLoc->map && !worldLoc->map->isWorldMap()) {
+        worldLoc = worldLoc->prev;
+    }
+    if (!worldLoc || !worldLoc->map) return;
+
+    out->hasWorld = 1;
+    out->playerX = worldLoc->coords.x;
+    out->playerY = worldLoc->coords.y;
+    out->inSubmap = (worldLoc != c->location) ? 1 : 0;
+    out->trammelPhase = c->saveGame->trammelphase;
+    out->feluccaPhase = c->saveGame->feluccaphase;
+
+    // Find nearest non-dungeon settlement (or dungeon if right on top of one)
+    int bestIdx = -1;
+    int bestDistSq = 999999;
+    int bestDx = 0, bestDy = 0;
+    for (int i = 0; i < nLandmarks; ++i) {
+        int dx = kClothMapLandmarks[i].x - out->playerX;
+        int dy = kClothMapLandmarks[i].y - out->playerY;
+        if (dx > 128) dx -= 256;
+        if (dx < -128) dx += 256;
+        if (dy > 128) dy -= 256;
+        if (dy < -128) dy += 256;
+        int d2 = dx * dx + dy * dy;
+        if (d2 < bestDistSq) {
+            bestDistSq = d2;
+            bestIdx = i;
+            bestDx = dx;
+            bestDy = dy;
+        }
+    }
+    if (bestIdx >= 0) {
+        snprintf(out->nearestLandmark, sizeof(out->nearestLandmark), "%s",
+                 kClothMapLandmarks[bestIdx].name);
+        int tiles = (int)(std::max(std::abs(bestDx), std::abs(bestDy)));
+        if (tiles <= 1) {
+            snprintf(out->nearestSummary, sizeof(out->nearestSummary), "At %s",
+                     kClothMapLandmarks[bestIdx].name);
+        } else {
+            snprintf(out->nearestSummary, sizeof(out->nearestSummary), "%s (%d tiles %s)",
+                     kClothMapLandmarks[bestIdx].name, tiles, compassDir8(bestDx, bestDy));
+        }
+    }
+}
+
+static const char *const kSpellSummaries[26] = {
+    "Wakes a sleeping party member.",
+    "Teleports the party in a chosen direction outdoors.",
+    "Cures poison from a party member.",
+    "Removes an adjacent magical energy field.",
+    "Creates a fire, lightning, poison, or sleep field.",
+    "Launches a ball of fire at a foe in combat.",
+    "Opens a personal Moongate to a chosen phase (0–7).",
+    "Restores hit points to a wounded party member.",
+    "Hurls a freezing bolt at a foe in combat.",
+    "Turns enemies against each other briefly.",
+    "Fires a lethal bolt of dark energy in combat.",
+    "Illuminates dark dungeon corridors without a torch.",
+    "Fires a reliable bolt of arcane force in combat.",
+    "Blocks enemy spellcasting for a few turns.",
+    "Opens an adjacent treasure chest without traps.",
+    "Shields the party against damage for several turns.",
+    "Grants the caster extra speed and actions in combat.",
+    "Restores a dead companion to life (not in combat).",
+    "Puts enemies to sleep during combat.",
+    "Shakes the earth, damaging or driving off foes.",
+    "Turns undead creatures away in combat.",
+    "Grants an overhead peer view like a magic gem.",
+    "Changes the wind direction while sailing.",
+    "Instantly exits a dungeon back to the surface.",
+    "Ascends one level upward inside a dungeon.",
+    "Descends one level deeper inside a dungeon."
+};
+
+int zu4_desktop_get_spell_info(int index, Zu4DesktopSpellInfo *out) {
+    if (!out || index < 0 || index >= SPELL_MAX) return 0;
+    const Spell *sp = getSpell(index);
+    if (!sp) return 0;
+
+    memset(out, 0, sizeof(*out));
+    out->index = index;
+    out->letter = (char)('A' + index);
+    snprintf(out->name, sizeof(out->name), "%s", sp->name ? sp->name : "");
+    out->mp = sp->mp;
+    out->reagentsMask = (uint8_t)(sp->components & 0xFF);
+    snprintf(out->summary, sizeof(out->summary), "%s", kSpellSummaries[index]);
+
+    if (sp->context == CTX_ANY) {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Any");
+    } else if (sp->context == CTX_COMBAT) {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Combat");
+    } else if (sp->context == CTX_DUNGEON) {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Dungeon");
+    } else if (sp->context == CTX_WORLDMAP) {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Outdoors");
+    } else if (sp->context == (CTX_COMBAT | CTX_DUNGEON)) {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Combat / Dungeon");
+    } else {
+        snprintf(out->contextLabel, sizeof(out->contextLabel), "Non-Combat");
+    }
+
+    if (c && c->saveGame) {
+        out->mixedCount = c->saveGame->mixtures[index];
+        bool canMix = true;
+        for (int r = 0; r < REAG_MAX; ++r) {
+            if ((out->reagentsMask & (1u << r)) && c->saveGame->reagents[r] <= 0) {
+                canMix = false;
+                break;
+            }
+        }
+        out->canMixNow = canMix ? 1 : 0;
     }
     return 1;
 }

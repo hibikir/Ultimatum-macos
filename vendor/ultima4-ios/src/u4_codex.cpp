@@ -354,8 +354,8 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         g_virtues[v].index = v;
         g_virtues[v].name = kVirtueMeta[v].name;
         g_virtues[v].town = kVirtueMeta[v].town;
-        g_virtues[v].companion = kVirtueMeta[v].companion;
-        g_virtues[v].stoneName = kVirtueMeta[v].stoneName;
+        g_virtues[v].companion.clear();
+        g_virtues[v].stoneName.clear();
         g_virtues[v].mantra.clear();
         g_virtues[v].mantraSource.clear();
         g_virtues[v].hasRune = false;
@@ -383,17 +383,26 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
             uint8_t bit = (uint8_t)(1u << v);
             g_virtues[v].hasRune = (sg->runes & bit) != 0;
             g_virtues[v].hasStone = (sg->stones & bit) != 0;
+            if (g_virtues[v].hasStone) {
+                g_virtues[v].stoneName = kVirtueMeta[v].stoneName;
+            }
             g_virtues[v].isAvatar = (sg->karma[v] == 0);
         }
-        if (c->party) {
-            for (int i = 0; i < c->party->size(); ++i) {
+        int avatarVirtue = -1;
+        if (c->party && c->party->size() > 0 && c->party->member(0)) {
+            PartyMember *avatar = c->party->member(0);
+            avatarVirtue = (int)avatar->getClass();
+            if (avatarVirtue >= 0 && avatarVirtue < 8) {
+                g_virtues[avatarVirtue].hasCompanion = true;
+                g_virtues[avatarVirtue].companion = avatar->getName() + " (You)";
+            }
+            for (int i = 1; i < c->party->size(); ++i) {
                 PartyMember *pm = c->party->member(i);
                 if (!pm) continue;
-                std::string pName = toLowerStr(pm->getName());
-                for (int v = 0; v < 8; ++v) {
-                    if (pName == toLowerStr(kVirtueMeta[v].companion)) {
-                        g_virtues[v].hasCompanion = true;
-                    }
+                int v = (int)pm->getClass();
+                if (v >= 0 && v < 8 && v != avatarVirtue) {
+                    g_virtues[v].hasCompanion = true;
+                    g_virtues[v].companion = pm->getName();
                 }
             }
         }
@@ -477,7 +486,15 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         std::string spLow = toLowerStr(speaker);
         std::string plLow = toLowerStr(place);
 
-        if (!spLow.empty()) spokenSpeakers.insert(spLow);
+        if (!spLow.empty()) {
+            spokenSpeakers.insert(spLow);
+            for (int v = 0; v < 8; ++v) {
+                if (g_virtues[v].hasCompanion) continue;
+                if (spLow == toLowerStr(kVirtueMeta[v].companion)) {
+                    g_virtues[v].companion = kVirtueMeta[v].companion;
+                }
+            }
+        }
         if (containsSubstring(plLow, "britannia") && containsSubstring(plLow, "castle")) {
             g_visitedCastleBritannia = true;
         }
@@ -549,6 +566,9 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
             } else if (containsWord(low, "shrine")) {
                 addUniqueClue(g_virtues[vIdx].clues, "Shrine", speaker, place, text);
             } else if (containsWord(low, "stone") || containsWord(low, kVirtueMeta[vIdx].dungeonWord)) {
+                if (containsWord(low, kVirtueMeta[vIdx].stoneWord) && containsWord(low, "stone")) {
+                    g_virtues[vIdx].stoneName = kVirtueMeta[vIdx].stoneName;
+                }
                 addUniqueClue(g_virtues[vIdx].clues, "Stone", speaker, place, text);
             }
         }

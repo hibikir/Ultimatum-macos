@@ -11,6 +11,11 @@ class TopicJournal;
 void zu4_codex_rebuild(const TopicJournal &journal);
 void zu4_codex_load_deeds(const std::string &saveDirectory);
 void zu4_codex_reset_deeds(const std::string &saveDirectory);
+void zu4_grimoire_load(const std::string &saveDirectory);
+void zu4_grimoire_reset(const std::string &saveDirectory);
+void zu4_grimoire_record_success(int spellIndex, const std::string &saveDirectory);
+void zu4_grimoire_record_failure(int spellIndex, uint8_t reagentMask, const std::string &saveDirectory);
+void zu4_grimoire_record_cast(int spellIndex, const std::string &saveDirectory);
 bool zu4_codex_record_karma_action(int karmaAction,
                                    const std::string &saveDirectory,
                                    std::string &outLogText,
@@ -99,6 +104,29 @@ int zu4_codex_lead_at(int leadIndex, Zu4CodexLead *out);
 
 int zu4_codex_askable_topic_count(void);
 int zu4_codex_askable_topic_at(int index, Zu4CodexAskTopic *out);
+
+/* Interactive Book of Mystic Wisdom (Grimoire & Herbarium)
+ * Grimoire modes: 0 = Manual-Faithful, 1 = Alchemist Hard Mode, 2 = Open Reference */
+int zu4_grimoire_is_known(int spellIndex);
+int zu4_grimoire_is_worked_example(int spellIndex);
+int zu4_grimoire_is_mystery_spell(int spellIndex);
+int zu4_grimoire_is_mp_known(int spellIndex);
+int zu4_grimoire_known_count(void);
+int zu4_grimoire_mode(void);
+void zu4_grimoire_set_mode(int mode);
+int zu4_grimoire_open_reference_mode(void);
+void zu4_grimoire_set_open_reference_mode(int enabled);
+int zu4_grimoire_failed_count(int spellIndex);
+uint8_t zu4_grimoire_failed_mask_at(int spellIndex, int idx);
+const char *zu4_grimoire_spell_note(int spellIndex);
+void zu4_grimoire_set_spell_note(int spellIndex, const char *note);
+const char *zu4_grimoire_spell_manual_prose(int spellIndex);
+const char *zu4_grimoire_spell_hint(int spellIndex);
+const char *zu4_grimoire_spell_exertion(int spellIndex);
+const char *zu4_grimoire_spell_exertion_note(int spellIndex);
+const char *zu4_grimoire_spell_school(int spellIndex);
+const char *zu4_grimoire_reagent_essence(int reagentIndex);
+const char *zu4_grimoire_reagent_lore(int reagentIndex);
 
 #ifdef __cplusplus
 }

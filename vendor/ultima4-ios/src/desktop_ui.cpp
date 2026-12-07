@@ -41,6 +41,7 @@
 #include "stats.h"
 #include "textview.h"
 #include "tile.h"
+#include "u4_codex.h"
 #include "weapon.h"
 
 #ifdef ZU4_MACOS
@@ -1166,6 +1167,11 @@ int zu4_desktop_get_spell_info(int index, Zu4DesktopSpellInfo *out) {
     snprintf(out->name, sizeof(out->name), "%s", sp->name ? sp->name : "");
     out->mp = sp->mp;
     out->reagentsMask = (uint8_t)(sp->components & 0xFF);
+    int slots = 0;
+    for (int r = 0; r < REAG_MAX; ++r) {
+        if (out->reagentsMask & (1u << r)) ++slots;
+    }
+    out->slotCount = slots;
     snprintf(out->summary, sizeof(out->summary), "%s", kSpellSummaries[index]);
 
     if (sp->context == CTX_ANY) {
@@ -1257,6 +1263,49 @@ int zu4_desktop_mix_spell(int spellIndex, int count) {
     zu4_macos_ui_notify_changed();
 #endif
     return actual;
+}
+
+int zu4_desktop_experiment_spell(int spellIndex, uint8_t reagentMask) {
+    if (!zu4_desktop_can_mix_now()) return -1;
+    if (spellIndex < 0 || spellIndex >= SPELL_MAX || reagentMask == 0) return -1;
+    if (c->saveGame->mixtures[spellIndex] >= 99) return -1;
+    const Spell *sp = getSpell(spellIndex);
+    if (!sp) return -1;
+
+    // Verify the party carries at least 1 of every chosen reagent before consuming any
+    for (int r = 0; r < REAG_MAX; ++r) {
+        if ((reagentMask & (1u << r)) && c->saveGame->reagents[r] <= 0) {
+            return -1;
+        }
+    }
+
+    Ingredients ing;
+    for (int r = 0; r < REAG_MAX; ++r) {
+        if (reagentMask & (1u << r)) {
+            if (!ing.addReagent((Reagent)r)) {
+                ing.revert();
+                return -1;
+            }
+        }
+    }
+
+    bool ok = spellMix((unsigned int)spellIndex, &ing) != 0;
+    if (ok) {
+        zu4_grimoire_record_success(spellIndex, "");
+        screenMessage("Deciphered and mixed %s!\n", sp->name ? sp->name : "spell");
+    } else {
+        zu4_grimoire_record_failure(spellIndex, reagentMask, "");
+        screenMessage("You experiment on %s... it fizzles!\n", sp->name ? sp->name : "spell");
+    }
+    if (c->party) {
+        c->party->notifyOfChange();
+    }
+    zu4_desktop_ui_tick();
+#ifdef ZU4_MACOS
+    zu4_macos_ui_notify_changed();
+    zu4_macos_journal_notify_changed();
+#endif
+    return ok ? 1 : 0;
 }
 
 const char *zu4_desktop_reagent_name(int index) {

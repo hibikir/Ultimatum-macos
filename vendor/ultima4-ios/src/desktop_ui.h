@@ -128,6 +128,7 @@ typedef struct Zu4DesktopSpellInfo {
     int mixedCount;
     int canMixNow;
     int maxMixCount;
+    int slotCount;
 } Zu4DesktopSpellInfo;
 
 /* Returns non-zero when the 11x11 world/dungeon/combat/gem viewport (176x176)
@@ -140,6 +141,8 @@ void zu4_desktop_get_atlas_state(Zu4DesktopAtlasState *out);
 int zu4_desktop_get_spell_info(int index, Zu4DesktopSpellInfo *out);
 int zu4_desktop_can_mix_now(void);
 int zu4_desktop_mix_spell(int spellIndex, int count);
+/* Returns 1 on success (unlocks recipe), 0 on fizzle (consumes reagents & notes failure), -1 if unavailable. */
+int zu4_desktop_experiment_spell(int spellIndex, uint8_t reagentMask);
 
 const char *zu4_desktop_reagent_name(int index);
 const char *zu4_desktop_spell_name(int index);

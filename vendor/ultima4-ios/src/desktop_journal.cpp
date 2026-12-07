@@ -322,6 +322,7 @@ void zu4_desktop_journal_load(const std::string &saveDirectory) {
     }
     rebuildFilteredPassages();
     zu4_codex_load_deeds(saveDirectory);
+    zu4_grimoire_load(saveDirectory);
     notifyHostChanged();
 }
 
@@ -351,6 +352,7 @@ bool zu4_desktop_journal_reset(const std::string &saveDirectory) {
     g_writable = true;
     rebuildFilteredPassages();
     zu4_codex_reset_deeds(saveDirectory);
+    zu4_grimoire_reset(saveDirectory);
     bool ok = TopicJournal().save(saveDirectory + kTopicsFilename) &&
               JournalNotebook().save(saveDirectory + kNotebookFilename);
     notifyHostChanged();

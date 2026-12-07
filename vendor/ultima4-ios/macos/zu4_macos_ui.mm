@@ -351,16 +351,16 @@ void zu4_macos_toggle_atlas(void) {
 
 void zu4_macos_open_spellbook(void) {
     if (!g_spellbookWindow) {
-        NSRect rect = NSMakeRect(160, 140, 460, 620);
+        NSRect rect = NSMakeRect(150, 120, 780, 610);
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                   NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
         NSWindow *win = [[NSWindow alloc] initWithContentRect:rect
                                                     styleMask:style
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
-        win.title = @"Book of Mystic Wisdom";
+        win.title = @"The Book of Mystic Wisdom";
         win.releasedWhenClosed = NO;
-        win.minSize = NSMakeSize(380, 440);
+        win.minSize = NSMakeSize(680, 520);
         NSView *hosting = (__bridge_transfer NSView *)zu4_swift_create_spellbook_hosting_view();
         win.contentView = hosting;
         g_spellbookWindow = win;

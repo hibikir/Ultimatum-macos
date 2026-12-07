@@ -17,6 +17,11 @@
 #include "sound.h"
 #include "utils.h"
 
+#ifdef ZU4_MACOS
+#include "macos_host.h"
+#include "u4_codex.h"
+#endif
+
 SpellEffectCallback spellEffectCallback = NULL;
 
 CombatController *spellCombatController();
@@ -236,6 +241,9 @@ int spellMix(unsigned int spell, const Ingredients *ingredients) {
         return 0;
 
     c->saveGame->mixtures[spell]++;
+#ifdef ZU4_MACOS
+    zu4_grimoire_record_success((int)spell, "");
+#endif
 
     return 1;
 }
@@ -297,6 +305,10 @@ bool spellCast(unsigned int spell, int character, int param, SpellCastError *err
 
     // subtract the mp needed for the spell
     p->adjustMp(-spells[spell].mp);
+#ifdef ZU4_MACOS
+    zu4_grimoire_record_cast((int)spell, "");
+    zu4_macos_ui_notify_changed();
+#endif
 
     if (spellEffect) {
 		int time;

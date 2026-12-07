@@ -13,7 +13,9 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <iomanip>
 #include <set>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -202,6 +204,209 @@ std::vector<LeadRecord> g_leads;
 std::vector<AskTopicRecord> g_askableTopics;
 
 const char *const kDeedsFilename = "deeds.txt";
+const char *const kGrimoireFilename = "grimoire.txt";
+
+// Worked example tutorial spells: Cure (2), Heal (7), Light (11), Magic Missile (12)
+const uint32_t kWorkedExamplesMask = (1u << 2) | (1u << 7) | (1u << 11) | (1u << 12);
+// The 3 spells whose components were intentionally withheld in the 1985 manual:
+// Gate (6), Resurrect (17), Undead (20)
+const uint32_t kMysterySpellsMask = (1u << 6) | (1u << 17) | (1u << 20);
+
+uint32_t g_grimoireKnownMask = kWorkedExamplesMask;
+uint32_t g_grimoireCastMask = 0;
+int g_grimoireMode = 0; // 0 = Manual-Faithful, 1 = Alchemist Hard Mode, 2 = Open Reference
+std::string g_grimoireSaveDir;
+std::vector<uint8_t> g_grimoireFailed[26];
+std::string g_grimoireNotes[26];
+
+static const char *const kGrimoireSpellExertion[26] = {
+    "Trivial",        // A Awaken (5)
+    "Moderate",       // B Blink (15)
+    "Trivial",        // C Cure (5)
+    "Considerable",   // D Dispell (20)
+    "Light",          // E Energy Field (10)
+    "Moderate",       // F Fireball (15)
+    "Extraordinary",  // G Gate (40)
+    "Light",          // H Heal (10)
+    "Considerable",   // I Iceball (20)
+    "Heavy",          // J Jinx (30)
+    "Heavy",          // K Kill (25)
+    "Trivial",        // L Light (5)
+    "Trivial",        // M Magic missile (5)
+    "Considerable",   // N Negate (20)
+    "Trivial",        // O Open (5)
+    "Moderate",       // P Protection (15)
+    "Considerable",   // Q Quickness (20)
+    "Extraordinary",  // R Resurrect (45)
+    "Moderate",       // S Sleep (15)
+    "Heavy",          // T Tremor (30)
+    "Moderate",       // U Undead (15)
+    "Moderate",       // V View (15)
+    "Light",          // W Winds (10)
+    "Moderate",       // X X-it (15)
+    "Light",          // Y Y-up (10)
+    "Trivial"         // Z Z-down (5)
+};
+
+static const char *const kGrimoireSpellExertionNote[26] = {
+    "Scarcely taxes the caster's reserve.",
+    "Draws a steady draught of mystic strength.",
+    "Scarcely taxes the caster's reserve.",
+    "Demands disciplined concentration.",
+    "Calls for a modest measure of focus.",
+    "Draws a steady draught of mystic strength.",
+    "Exhausts nearly the full well of arcane power.",
+    "Calls for a modest measure of focus.",
+    "Demands disciplined concentration.",
+    "Strains even a seasoned mage.",
+    "Strains even a seasoned mage.",
+    "Scarcely taxes the caster's reserve.",
+    "Scarcely taxes the caster's reserve.",
+    "Demands disciplined concentration.",
+    "Scarcely taxes the caster's reserve.",
+    "Draws a steady draught of mystic strength.",
+    "Demands disciplined concentration.",
+    "Exhausts nearly the full well of arcane power.",
+    "Draws a steady draught of mystic strength.",
+    "Strains even a seasoned mage.",
+    "Draws a steady draught of mystic strength.",
+    "Draws a steady draught of mystic strength.",
+    "Calls for a modest measure of focus.",
+    "Draws a steady draught of mystic strength.",
+    "Calls for a modest measure of focus.",
+    "Scarcely taxes the caster's reserve."
+};
+
+static const char *const kGrimoireSpellSchool[26] = {
+    "Healing & Restoration",  // A Awaken
+    "Travel & Dungeon",       // B Blink
+    "Healing & Restoration",  // C Cure
+    "Utility & Warding",      // D Dispell
+    "Combat & Destruction",   // E Energy Field
+    "Combat & Destruction",   // F Fireball
+    "Travel & Dungeon",       // G Gate
+    "Healing & Restoration",  // H Heal
+    "Combat & Destruction",   // I Iceball
+    "Combat & Destruction",   // J Jinx
+    "Combat & Destruction",   // K Kill
+    "Travel & Dungeon",       // L Light
+    "Combat & Destruction",   // M Magic missile
+    "Utility & Warding",      // N Negate
+    "Utility & Warding",      // O Open
+    "Utility & Warding",      // P Protection
+    "Utility & Warding",      // Q Quickness
+    "Healing & Restoration",  // R Resurrect
+    "Combat & Destruction",   // S Sleep
+    "Combat & Destruction",   // T Tremor
+    "Combat & Destruction",   // U Undead
+    "Travel & Dungeon",       // V View
+    "Travel & Dungeon",       // W Winds
+    "Travel & Dungeon",       // X X-it
+    "Travel & Dungeon",       // Y Y-up
+    "Travel & Dungeon"        // Z Z-down
+};
+
+// Manual-faithful treatise prose: 23 spells weave their exact components into atmospheric lore;
+// Gate (6), Resurrect (17), and Undead (20) faithfully withhold their ingredients.
+static const char *const kGrimoireManualProse[26] = {
+    "When a companion falls into an enchanted slumber, crush fragrant Ginseng with a clove of Garlic to draw them back to waking clarity. The draught steadies both mind and limb, whether in quiet halls or amidst the clash of arms.",
+    "Under the open sky, bind a pinch of Blood Moss within strands of Spider Silk to slip across the leagues in a single heartbeat. Cast only on foot or horseback, for neither hull nor keel will bear the leap, and heed the direction you choose.",
+    "An apprentice's first safeguard against venom: steep Ginseng to restore the body's vigor alongside Garlic to drive corruption from the blood. Keep several doses mixed whenever you venture near swamps or venomous beasts.",
+    "To shatter a standing wall of flame, lightning, poison, or slumber, combine Sulfurous Ash and Garlic around a Black Pearl, then cast the working directly toward the barrier. The ward dissolves upon contact, clearing the path ahead.",
+    "Unite Sulfurous Ash and Black Pearl with weaving Spider Silk to conjure a crackling wall of fire, lightning, poison, or sleep across an open square. Wise mages use such barriers to funnel foes in narrow corridors and battlefields.",
+    "A staple of battlecraft: kindle Sulfurous Ash with the kinetic force of a Black Pearl to hurl a blazing sphere downrange. Though it demands deeper focus than a simple bolt, its searing impact punishes armored adversaries.",
+    "Ancient covenant among the mages of Britannia forbids setting the components of this working to parchment, lest reckless travelers unravel the lunar paths. It is said only that the rite bends the power of the Moongates themselves, carrying the caster beneath open skies to whichever phase they name. Study the Herbarium well if you dare reconstruct it.",
+    "The foundation of every healer's satchel: pair restorative Ginseng with fine Spider Silk to knit torn flesh and revive battered companions. Simple to prepare and reliable in any hour, no party should depart town without it.",
+    "Channel the supreme potency of Mandrake Root through a Black Pearl to launch a shard of bitter, freezing force across the battlefield. Far colder and harsher than mortal fire, it bites deep into creatures that scoff at lesser spells.",
+    "A perilous enchantment born of Nightshade's dark illusion, propelled by Black Pearl and magnified with Mandrake Root. When loosed, it clouds the wits of hostile ranks so thoroughly that foes turn their blades upon one another.",
+    "Grim and unforgiving, this combat working binds the lethal shadow of Nightshade to the driving force of a Black Pearl. Aimed true across the field, a single bolt can fell even stalwart enemies outright.",
+    "The humblest working in the arcane arts: a solitary pinch of Sulfurous Ash, sparked in the gloom of a dungeon, radiates a steady glow like a fresh torch. Every novice learns it before stepping past their first subterranean arch.",
+    "Pair a spark of Sulfurous Ash with a Black Pearl to fling a swift bolt of raw force at a distant foe. Light in toll and swift to prepare, it serves every young mage well in their earliest skirmishes.",
+    "When enemy sorcerers fill the air with ruinous incantations, fuse Sulfurous Ash and warding Garlic with potent Mandrake Root. For a brief span, a dampening hush settles over the field, choking off all hostile magic—though your own castings will fall silent beside it.",
+    "Before prying open a suspicious chest with bare fingers, blend Sulfurous Ash with nimble Blood Moss. The working springs the latch and discharges hidden traps from a safe remove.",
+    "Kindle Sulfurous Ash with restorative Ginseng and stalwart Garlic to mantle the entire party in a shimmering ward. Blows glance off more easily for a time, buying precious turns in desperate fights.",
+    "Stir Sulfurous Ash, invigorating Ginseng, and swift Blood Moss together to quicken the party's stride and sword-arm alike. While the surge lasts, your companions act with uncanny haste.",
+    "The crowning miracle of the mystic arts—calling a fallen comrade back from the threshold of death outside the heat of combat. The elder sages deliberately left its ingredients unwritten, holding that only a mage who truly understands the harmony of the Herbarium may attempt so solemn a communion.",
+    "Invert the soothing virtue of Ginseng and weave it into a clinging veil of Spider Silk to lull foes across the battlefield into sudden slumber. Sleeping enemies cannot strike, though a sharp blow will wake them.",
+    "Blend explosive Sulfurous Ash and restless Blood Moss with the towering might of Mandrake Root to convulse the very ground beneath your enemies. Stone shudders, ranks scatter, and all but the mightiest foes reel from the shock.",
+    "When skeletons, ghouls, and phantoms press close in battle, this incantation drives the restless dead back in terror. Its precise formula is left as a test for the apprentice: consult the Herbarium and discern which two reagents combine to sear and repel unholy creatures.",
+    "Steep the two rarest wild herbs of Britannia—Nightshade for second sight and Mandrake Root for far-reaching power—to lift your vision high above the realm. Like peering into a magic gem, the surrounding terrain or dungeon layout unfolds clearly before you.",
+    "A mariner's quiet ally upon the open sea: spark Sulfurous Ash with restless Blood Moss to command the gale to shift toward whichever compass point you choose. Useless indoors or beneath stone, yet priceless when headwinds stall your sails.",
+    "Deep beneath the earth, when torches gutter and wounds mount, combine Sulfurous Ash, binding Spider Silk, and swift Blood Moss to wrench the entire party instantaneously back to the surface air.",
+    "Weave a lifting strand of Spider Silk around nimble Blood Moss to carry the party upward through dungeon stone by a single level. Take care where you ascend, lest solid rock turn the working aside.",
+    "As Y-up lifts, so this sister working descends: pair Spider Silk with Blood Moss to drop one level deeper into a dungeon's depths without hunting for ladders. Watch your footing, for deeper floors hold sterner perils."
+};
+
+static const char *const kReagentEssences[8] = {
+    "Fire · Light · Energy",
+    "Vitality · Healing · Body",
+    "Warding · Cleansing · Repelling Evil",
+    "Binding · Weaving · Holding Form",
+    "Movement · Wind · Swift Passage",
+    "Projection · Force · Distance",
+    "Illusion · Dark Power · Second Sight",
+    "Amplification · Supreme Potency"
+};
+
+static const char *const kReagentLore[8] = {
+    "Volcanic brimstone ground fine. The spark behind flame, illumination, and raw arcane energy.",
+    "A fragrant root prized by healers. Channels living vigor to mend wounds, quiet the body, or stir life.",
+    "Pungent cloves hung at thresholds since ancient days. Wards off venom, hostile magic, and the restless dead.",
+    "Gossamer strands gathered from deep caves. Binds flesh, weaves barriers, holds enchantments, and tethers movement.",
+    "Crimson lichen that pulses with restless vitality. Governs swiftness, shifting winds, and passage through stone or locks.",
+    "A rare dark orb from coastal waters. Propels a spell's force across distance — the kinetic hand of combat magic.",
+    "A shadowy wild herb unknown to ordinary apothecaries. Harnesses lethal dark power, illusion, and sight beyond sight.",
+    "A mythical wild root sought by archmages. Multiplies a working to supreme potency, bending earth, space, and death itself."
+};
+
+// Evocative, fair alchemical clues aligned with the Herbarium properties above
+static const char *const kGrimoireSpellHints[26] = {
+    "Stirs a companion out of unnatural slumber by pairing living vitality with a cleansing ward.",
+    "Weaves a brief tether through space to carry the party in swift movement across the open land.",
+    "Neutralizes venom by uniting living vitality (Ginseng) with a cleansing ward (Garlic).",
+    "Propels a cleansing ward charged with raw energy across distance to shatter an adjacent magical field.",
+    "Projects raw elemental energy across distance and weaves it into a standing barrier of fire, lightning, poison, or sleep.",
+    "Ignites a fierce sphere of fiery energy and propels it across the battlefield toward a foe.",
+    "Projects a surge of raw energy amplified to supreme potency to tear open a personal Moongate.",
+    "Mends wounds by channeling living vitality (Ginseng) and binding torn flesh (Spider Silk).",
+    "Propels a bolt of bitter frost across distance, fueled by supreme potency.",
+    "Projects a twisting illusion of dark power amplified to supreme potency, turning enemies against one another.",
+    "Hurls a bolt of pure deadly dark power across distance straight into a single foe.",
+    "A single pinch of fiery illumination (Sulfurous Ash) banishes dungeon darkness.",
+    "Sparks a bolt of arcane energy (Sulfurous Ash) and propels it at a foe (Black Pearl).",
+    "Sparks a cleansing ward magnified to supreme potency, silencing enemy spellcasting across the field.",
+    "Sends a nimble spark of energy and swift movement into a chest's mechanism to spring it safely.",
+    "Energizes the party's bodily vitality behind a stalwart ward to turn aside blows.",
+    "Ignites vigor of the body and swift movement with a jolt of raw energy for uncanny battle speed.",
+    "The grand working of life: binds flesh, restores vitality, wards off death, sparks breath, stirs movement, and crowns all with supreme potency.",
+    "Weaves a heavy binding veil that quiets the bodily vitality of foes into slumber.",
+    "Unleashes explosive energy and violent movement amplified to earth-shattering supreme potency.",
+    "Pairs a threshold ward against evil with a searing flash of energy to turn the restless dead away.",
+    "Unites the two rarest wild herbs — second sight magnified to supreme potency — to reveal the land from above.",
+    "Stirs swift currents with a burst of raw energy to turn the winds at sea.",
+    "Energizes a woven tether of swift passage to pull the party straight out of a dungeon.",
+    "Weaves a lifting strand of swift passage to ascend one level upward in a dungeon.",
+    "Weaves a descending strand of swift passage to drop one level deeper into a dungeon."
+};
+
+void saveGrimoireFile(const std::string &saveDirectory) {
+    const std::string &dir = saveDirectory.empty() ? g_grimoireSaveDir : saveDirectory;
+    if (dir.empty()) return;
+    std::ofstream out(dir + kGrimoireFilename, std::ios::trunc);
+    if (!out) return;
+    out << "U4GRIMOIRE 1\n";
+    out << "K " << g_grimoireKnownMask << "\n";
+    out << "C " << g_grimoireCastMask << "\n";
+    out << "M " << g_grimoireMode << "\n";
+    for (int s = 0; s < 26; ++s) {
+        for (uint8_t mask : g_grimoireFailed[s]) {
+            out << "F " << s << " " << (unsigned int)mask << "\n";
+        }
+        if (!g_grimoireNotes[s].empty()) {
+            out << "N " << s << " " << std::quoted(g_grimoireNotes[s]) << "\n";
+        }
+    }
+}
 
 struct DeedDef {
     int action;
@@ -858,6 +1063,99 @@ void zu4_codex_reset_deeds(const std::string &saveDirectory) {
     rebuildVirtueDeeds();
 }
 
+void zu4_grimoire_load(const std::string &saveDirectory) {
+    g_grimoireSaveDir = saveDirectory;
+    g_grimoireKnownMask = kWorkedExamplesMask;
+    g_grimoireCastMask = 0;
+    g_grimoireMode = 0;
+    for (int s = 0; s < 26; ++s) {
+        g_grimoireFailed[s].clear();
+        g_grimoireNotes[s].clear();
+    }
+    if (!saveDirectory.empty()) {
+        std::ifstream in(saveDirectory + kGrimoireFilename);
+        std::string header;
+        if (in && std::getline(in, header) && header == "U4GRIMOIRE 1") {
+            std::string line;
+            while (std::getline(in, line)) {
+                if (line.empty()) continue;
+                std::istringstream iss(line);
+                char tag = 0;
+                iss >> tag;
+                if (tag == 'K') {
+                    uint32_t mask = 0;
+                    if (iss >> mask) g_grimoireKnownMask |= mask;
+                } else if (tag == 'C') {
+                    uint32_t mask = 0;
+                    if (iss >> mask) g_grimoireCastMask |= mask;
+                } else if (tag == 'M') {
+                    int m = 0;
+                    if ((iss >> m) && m >= 0 && m <= 2) g_grimoireMode = m;
+                } else if (tag == 'F') {
+                    int s = -1;
+                    unsigned int m = 0;
+                    if ((iss >> s >> m) && s >= 0 && s < 26 && m > 0 && m <= 255) {
+                        uint8_t b = (uint8_t)m;
+                        if (std::find(g_grimoireFailed[s].begin(), g_grimoireFailed[s].end(), b) == g_grimoireFailed[s].end()) {
+                            g_grimoireFailed[s].push_back(b);
+                        }
+                    }
+                } else if (tag == 'N') {
+                    int s = -1;
+                    std::string note;
+                    if ((iss >> s >> std::quoted(note)) && s >= 0 && s < 26) {
+                        g_grimoireNotes[s] = note;
+                    }
+                }
+            }
+        }
+    }
+    // Any spell already mixed in the savegame counts as known!
+    if (c && c->saveGame) {
+        for (int s = 0; s < 26; ++s) {
+            if (c->saveGame->mixtures[s] > 0) {
+                g_grimoireKnownMask |= (1u << s);
+            }
+        }
+    }
+}
+
+void zu4_grimoire_reset(const std::string &saveDirectory) {
+    g_grimoireSaveDir = saveDirectory;
+    g_grimoireKnownMask = kWorkedExamplesMask;
+    g_grimoireCastMask = 0;
+    for (int s = 0; s < 26; ++s) {
+        g_grimoireFailed[s].clear();
+        g_grimoireNotes[s].clear();
+    }
+    saveGrimoireFile(saveDirectory);
+}
+
+void zu4_grimoire_record_success(int spellIndex, const std::string &saveDirectory) {
+    if (spellIndex < 0 || spellIndex >= 26) return;
+    g_grimoireKnownMask |= (1u << spellIndex);
+    saveGrimoireFile(saveDirectory);
+}
+
+void zu4_grimoire_record_failure(int spellIndex, uint8_t reagentMask, const std::string &saveDirectory) {
+    if (spellIndex < 0 || spellIndex >= 26 || reagentMask == 0) return;
+    auto &list = g_grimoireFailed[spellIndex];
+    if (std::find(list.begin(), list.end(), reagentMask) == list.end()) {
+        list.push_back(reagentMask);
+        if (list.size() > 16) list.erase(list.begin());
+        saveGrimoireFile(saveDirectory);
+    }
+}
+
+void zu4_grimoire_record_cast(int spellIndex, const std::string &saveDirectory) {
+    if (spellIndex < 0 || spellIndex >= 26) return;
+    uint32_t bit = (1u << spellIndex);
+    if ((g_grimoireCastMask & bit) == 0) {
+        g_grimoireCastMask |= bit;
+        saveGrimoireFile(saveDirectory);
+    }
+}
+
 bool zu4_codex_record_karma_action(int karmaAction,
                                    const std::string &saveDirectory,
                                    std::string &outLogText,
@@ -1029,6 +1327,118 @@ int zu4_codex_askable_topic_at(int index, Zu4CodexAskTopic *out) {
     out->title = t.title.c_str();
     out->group = t.group.c_str();
     return 1;
+}
+
+int zu4_grimoire_is_known(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    if (g_grimoireMode == 2) return 1;
+    if (c && c->saveGame && c->saveGame->mixtures[spellIndex] > 0) {
+        g_grimoireKnownMask |= (1u << spellIndex);
+    }
+    return (g_grimoireKnownMask & (1u << spellIndex)) ? 1 : 0;
+}
+
+int zu4_grimoire_is_worked_example(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    return (kWorkedExamplesMask & (1u << spellIndex)) ? 1 : 0;
+}
+
+int zu4_grimoire_is_mystery_spell(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    return (kMysterySpellsMask & (1u << spellIndex)) ? 1 : 0;
+}
+
+int zu4_grimoire_is_mp_known(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    if (g_grimoireMode == 2) return 1;
+    return (g_grimoireCastMask & (1u << spellIndex)) ? 1 : 0;
+}
+
+int zu4_grimoire_known_count(void) {
+    int count = 0;
+    for (int s = 0; s < 26; ++s) {
+        if (c && c->saveGame && c->saveGame->mixtures[s] > 0) {
+            g_grimoireKnownMask |= (1u << s);
+        }
+        if (g_grimoireKnownMask & (1u << s)) ++count;
+    }
+    return count;
+}
+
+int zu4_grimoire_mode(void) {
+    return g_grimoireMode;
+}
+
+void zu4_grimoire_set_mode(int mode) {
+    if (mode < 0 || mode > 2) return;
+    g_grimoireMode = mode;
+    saveGrimoireFile("");
+}
+
+int zu4_grimoire_open_reference_mode(void) {
+    return (g_grimoireMode == 2) ? 1 : 0;
+}
+
+void zu4_grimoire_set_open_reference_mode(int enabled) {
+    g_grimoireMode = (enabled != 0) ? 2 : 0;
+    saveGrimoireFile("");
+}
+
+int zu4_grimoire_failed_count(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    return (int)g_grimoireFailed[spellIndex].size();
+}
+
+uint8_t zu4_grimoire_failed_mask_at(int spellIndex, int idx) {
+    if (spellIndex < 0 || spellIndex >= 26) return 0;
+    if (idx < 0 || idx >= (int)g_grimoireFailed[spellIndex].size()) return 0;
+    return g_grimoireFailed[spellIndex][idx];
+}
+
+const char *zu4_grimoire_spell_note(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return g_grimoireNotes[spellIndex].c_str();
+}
+
+void zu4_grimoire_set_spell_note(int spellIndex, const char *note) {
+    if (spellIndex < 0 || spellIndex >= 26) return;
+    g_grimoireNotes[spellIndex] = note ? note : "";
+    saveGrimoireFile("");
+}
+
+const char *zu4_grimoire_spell_manual_prose(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return kGrimoireManualProse[spellIndex];
+}
+
+const char *zu4_grimoire_spell_hint(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return kGrimoireSpellHints[spellIndex];
+}
+
+const char *zu4_grimoire_spell_exertion(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return kGrimoireSpellExertion[spellIndex];
+}
+
+const char *zu4_grimoire_spell_exertion_note(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return kGrimoireSpellExertionNote[spellIndex];
+}
+
+const char *zu4_grimoire_spell_school(int spellIndex) {
+    if (spellIndex < 0 || spellIndex >= 26) return "";
+    return kGrimoireSpellSchool[spellIndex];
+}
+
+const char *zu4_grimoire_reagent_essence(int reagentIndex) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return "";
+    return kReagentEssences[reagentIndex];
+}
+
+const char *zu4_grimoire_reagent_lore(int reagentIndex) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return "";
+    return kReagentLore[reagentIndex];
 }
 
 } // extern "C"

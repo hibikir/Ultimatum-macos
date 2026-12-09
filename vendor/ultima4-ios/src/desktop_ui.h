@@ -102,6 +102,8 @@ typedef struct Zu4DesktopLandmark {
 
 typedef struct Zu4DesktopAtlasState {
     int hasWorld;
+    int hasSextant;
+    int positionKnown;
     int mapWidth;
     int mapHeight;
     int playerX;

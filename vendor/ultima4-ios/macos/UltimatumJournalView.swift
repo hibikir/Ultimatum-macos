@@ -1497,7 +1497,7 @@ struct UltimatumJournalSidebarView: View {
 
 /// Compact left-to-right wrapping layout for conversation topic chips so rich
 /// speakers (Lord British, Hawkwind) pack 3–4 chips per row instead of tall 2-col grids.
-private struct FlowWrapLayout: Layout {
+struct FlowWrapLayout: Layout {
     var horizontalSpacing: CGFloat = 5
     var verticalSpacing: CGFloat = 5
 

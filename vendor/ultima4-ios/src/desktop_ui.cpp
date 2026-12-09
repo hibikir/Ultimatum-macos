@@ -924,8 +924,10 @@ void zu4_desktop_get_game_state(Zu4DesktopGameState *out) {
     out->itemsMask = sg->items;
 
     uint8_t avMask = 0;
-    for (int v = 0; v < VIRT_MAX; ++v) {
-        if (sg->karma[v] == 0) avMask |= (uint8_t)(1u << v);
+    if (sg->members > 0) {
+        for (int v = 0; v < VIRT_MAX; ++v) {
+            if (sg->karma[v] == 0) avMask |= (uint8_t)(1u << v);
+        }
     }
     out->avatarhoodMask = avMask;
 
@@ -1178,11 +1180,34 @@ void zu4_desktop_get_atlas_state(Zu4DesktopAtlasState *out) {
     if (!worldLoc || !worldLoc->map) return;
 
     out->hasWorld = 1;
-    out->playerX = worldLoc->coords.x;
-    out->playerY = worldLoc->coords.y;
-    out->inSubmap = (worldLoc != c->location) ? 1 : 0;
     out->trammelPhase = c->saveGame->trammelphase;
     out->feluccaPhase = c->saveGame->feluccaphase;
+
+    Location *loc = c->location;
+    if (loc && (loc->context & CTX_COMBAT) && loc->prev) {
+        loc = loc->prev;
+    }
+    bool hasSextant = (c->saveGame->sextants > 0);
+    bool inCityOrDungeon = (loc && loc->map && !loc->map->isWorldMap() &&
+                            (loc->context & (CTX_CITY | CTX_DUNGEON)) != 0);
+
+    out->hasSextant = hasSextant ? 1 : 0;
+    out->positionKnown = (hasSextant || inCityOrDungeon) ? 1 : 0;
+    out->inSubmap = (worldLoc != c->location) ? 1 : 0;
+
+    if (!out->positionKnown) {
+        return;
+    }
+
+    out->playerX = worldLoc->coords.x;
+    out->playerY = worldLoc->coords.y;
+
+    if (inCityOrDungeon && !hasSextant) {
+        std::string placeName = loc->map->getName();
+        snprintf(out->nearestLandmark, sizeof(out->nearestLandmark), "%s", placeName.c_str());
+        snprintf(out->nearestSummary, sizeof(out->nearestSummary), "In %s", placeName.c_str());
+        return;
+    }
 
     // Find nearest non-dungeon settlement (or dungeon if right on top of one)
     int bestIdx = -1;

@@ -2638,9 +2638,6 @@ void GameController::init() {
 #ifdef ZU4_WEB
     webJournalLoad();
 #endif
-#ifdef ZU4_MACOS
-    zu4_desktop_journal_load(gameSaveDirectory());
-#endif
 
 #ifdef ZU4_IOS
     mobileTopics.clear();
@@ -2713,6 +2710,9 @@ void GameController::init() {
         c->location->coords.y = newcoords.y;
         c->location->coords.z = newcoords.z;
 	}
+#ifdef ZU4_MACOS
+    zu4_desktop_journal_load(saveDirectory);
+#endif
 #if defined(ZU4_IOS) || defined(ZU4_WEB)
     mobileLoadExplorationMap(saveDirectory);
     mobileLoadMapPins(saveDirectory);
@@ -6383,6 +6383,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_MACOS
     std::string desktopTranscript;
     std::string desktopTopic = "Introduction";
+    std::string desktopPendingQuestion;
     // Capture speaker name up front: recruiting a companion removes & deletes
     // `talker` from the city map before the closing reply is logged.
     std::string desktopSpeaker = talker ? talker->getName() : "";
@@ -6424,7 +6425,13 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
             webTranscript.clear();
 #elif defined(ZU4_MACOS)
             if (!desktopTranscript.empty()) {
-                zu4_desktop_journal_dialogue(desktopTranscript, nullptr, desktopTopic, desktopSpeaker);
+                std::string journalText = desktopTranscript;
+                if (!desktopPendingQuestion.empty() &&
+                    (desktopTopic == "yes" || desktopTopic == "no")) {
+                    journalText = desktopPendingQuestion + "\n" + journalText;
+                    desktopPendingQuestion.clear();
+                }
+                zu4_desktop_journal_dialogue(journalText, nullptr, desktopTopic, desktopSpeaker);
                 zu4_desktop_conv_append_turn(false, desktopTranscript);
                 desktopTranscript.clear();
             }
@@ -6441,7 +6448,13 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
         /* otherwise, clear current reply and proceed based on conversation state */
 #ifdef ZU4_MACOS
         if (!desktopTranscript.empty()) {
-            zu4_desktop_journal_dialogue(desktopTranscript, nullptr, desktopTopic, desktopSpeaker);
+            std::string journalText = desktopTranscript;
+            if (!desktopPendingQuestion.empty() &&
+                (desktopTopic == "yes" || desktopTopic == "no")) {
+                journalText = desktopPendingQuestion + "\n" + journalText;
+                desktopPendingQuestion.clear();
+            }
+            zu4_desktop_journal_dialogue(journalText, nullptr, desktopTopic, desktopSpeaker);
             zu4_desktop_conv_append_turn(false, desktopTranscript);
             desktopTranscript.clear();
         }
@@ -6491,9 +6504,11 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
                     if (ysPos != std::string::npos) {
                         qText.erase(ysPos);
                     }
+                    desktopPendingQuestion = qText;
                     zu4_desktop_conv_append_turn(false, qText);
                     zu4_desktop_conv_set_prompt_hint("");
                 } else {
+                    desktopPendingQuestion.clear();
                     zu4_desktop_conv_set_prompt_hint(prompt);
                 }
 #else

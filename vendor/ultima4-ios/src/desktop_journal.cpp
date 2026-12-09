@@ -194,7 +194,8 @@ void rebuildFilteredPassages() {
         if (!isTrivialPassage(history[i].text)) {
             bool isClue = zu4_codex_is_quest_clue(history[i].text,
                                                   history[i].speaker,
-                                                  history[i].place);
+                                                  history[i].place,
+                                                  history[i].topic);
             g_filteredPassages.push_back({i, isClue});
         }
     }
@@ -1001,6 +1002,8 @@ int zu4_desktop_world_location(char *buffer, int capacity) {
                  c->location->coords.x, c->location->coords.y);
     } else if (c->location->context & CTX_COMBAT) {
         snprintf(buffer, (size_t)capacity, "%s · Combat", mapName);
+    } else if (c->location->map->isWorldMap() && (!c->saveGame || c->saveGame->sextants <= 0)) {
+        snprintf(buffer, (size_t)capacity, "%s", mapName);
     } else {
         snprintf(buffer, (size_t)capacity, "%s (%d, %d)",
                  mapName, c->location->coords.x, c->location->coords.y);

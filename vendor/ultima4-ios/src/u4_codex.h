@@ -29,7 +29,8 @@ bool zu4_codex_record_karma_action(int karmaAction,
                                    bool &outIsPositive);
 bool zu4_codex_is_quest_clue(const std::string &text,
                              const std::string &speaker,
-                             const std::string &place);
+                             const std::string &place,
+                             const std::string &topic = "");
 std::vector<std::string> zu4_codex_referred_topics_for_speaker(const std::string &speaker);
 #endif
 

@@ -132,7 +132,7 @@ enum BritanniaGazetteer {
             folioNumeral: "VI",
             matchNames: ["britain"],
             virtueIndex: 1,
-            printedProse: "Just east of Castle Britannia, where river meets bay, lies the lively town of Britain—haven of bards, merchants, and open-hearted citizens devoted to Compassion. Music drifts from its taverns and street corners, and travelers of every calling pass through its gates.",
+            printedProse: "Just west of Castle Britannia, where river meets bay, lies the lively town of Britain—haven of bards, merchants, and open-hearted citizens devoted to Compassion. Music drifts from its taverns and street corners, and travelers of every calling pass through its gates.",
             isDiscoveredOnly: false
         ),
         GazetteerPlace(
@@ -1572,10 +1572,6 @@ struct UltimatumTomeView: View {
                                         Text("available")
                                             .font(BookFont.hand(13.5))
                                             .foregroundStyle(BookTheme.handInkSoft)
-                                    } else {
-                                        Text("sold here")
-                                            .font(BookFont.hand(13.5))
-                                            .foregroundStyle(BookTheme.handInkSoft)
                                     }
                                 }
                             }
@@ -1920,7 +1916,7 @@ struct UltimatumTomeView: View {
                 prefaceParagraph(
                     numeral: "I.",
                     heading: "Audience at Castle Britannia",
-                    body: "Make your way first to Lord British's castle, just across the causeway west of Britain. Speak with Lord British in his upper hall for counsel and healing, and visit Hawkwind the Seer below to learn where your spirit stands in each of the Eight Virtues."
+                    body: "Make your way first to Lord British's castle, just across the bridge east of Britain. Speak with Lord British in his upper hall for counsel and healing, and visit Hawkwind the Seer below to learn where your spirit stands in each of the Eight Virtues."
                 )
 
                 prefaceParagraph(
@@ -2112,8 +2108,10 @@ struct UltimatumTomeView: View {
         let localPassages = passagesForPlace(place)
         let localGroups = speakerGroups(from: localPassages, virtue: virtue, notableOnly: !tome.showAllVoicesInPlace)
         let allLocalGroups = speakerGroups(from: localPassages, virtue: virtue, notableOnly: false)
-        let elsewhereClues = cluesHeardElsewhere(for: place, virtue: virtue)
         let relatedLeads = leadsRelated(to: place, virtue: virtue, localSpeakers: Set(allLocalGroups.map { $0.speaker.lowercased() }))
+        let virtueLeadTopics: Set<String> = virtue != nil ? ["mantra", "rune", "shrine", "stone"] : []
+        let otherLeads = relatedLeads.filter { !virtueLeadTopics.contains($0.topic.lowercased()) }
+        let elsewhereClues = cluesHeardElsewhere(for: place, virtue: virtue, excludeVirtueClues: virtue != nil)
         let apothecaryQuotes = apothecaryQuotesForPlace(place)
         let localTrades = tradeSightingsForPlace(place)
 
@@ -2194,75 +2192,33 @@ struct UltimatumTomeView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
-                // Layer 2 (Handwritten): Virtue & Companion Dossier (for Virtue Towns)
+                // Fixed Fill-In-The-Blank Virtue Dossier (always same 5 slots, fills in as you play)
                 if let virtue {
-                    virtueMarginDossier(virtue)
+                    virtueFieldDossier(virtue, place: place, relatedLeads: relatedLeads)
                 }
 
-                // Layer 2 (Handwritten): Merchants & Wares Noted Here
-                if !localTrades.isEmpty {
-                    gazetteerLocalTradesSection(localTrades)
+                // Fixed Town Directory Slot (Merchants, Wares & Apothecary — always same spot)
+                if !place.isDiscoveredOnly || !localTrades.isEmpty || !apothecaryQuotes.isEmpty {
+                    gazetteerTownDirectorySection(localTrades: localTrades, apothecaryQuotes: apothecaryQuotes)
                 }
 
-                // Layer 2 (Handwritten): Apothecary Prices Noted Here (cross-referenced from Herbarium)
-                if !apothecaryQuotes.isEmpty {
-                    let vendorName = apothecaryQuotes.first(where: { !$0.vendor.isEmpty })?.vendor ?? ""
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(vendorName.isEmpty
-                             ? "Apothecary prices noted here:"
-                             : "Apothecary (\(vendorName)) prices noted here:")
-                            .font(BookFont.hand(13.5))
-                            .foregroundStyle(BookTheme.handInkSoft)
-
-                        let cols = [GridItem(.adaptive(minimum: 148), spacing: 8)]
-                        LazyVGrid(columns: cols, alignment: .leading, spacing: 4) {
-                            ForEach(apothecaryQuotes, id: \.herbId) { q in
-                                Button {
-                                    tome.openHerbarium(herbId: q.herbId)
-                                } label: {
-                                    HStack(spacing: 4) {
-                                        Text(q.herbName)
-                                            .font(BookFont.hand(14.5))
-                                            .foregroundStyle(BookTheme.handInk)
-                                            .underline(true, color: BookTheme.handLine)
-                                            .lineLimit(1)
-                                        Spacer(minLength: 2)
-                                        Text(q.price > 0 ? "\(q.price) gp" : "sold")
-                                            .font(BookFont.hand(14.5))
-                                            .foregroundStyle(q.isBest ? BookTheme.sageInk : BookTheme.handInkSoft)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                    }
-                    .padding(.leading, 12)
-                    .padding(.vertical, 4)
-                    .overlay(alignment: .leading) {
-                        Rectangle()
-                            .fill(BookTheme.sageInk.opacity(0.45))
-                            .frame(width: 2)
-                    }
-                }
-
-                // Layer 2 (Handwritten): Leads tied to this place
-                if !relatedLeads.isEmpty {
+                // Other non-virtue leads touching this place (e.g. Mandrake, Sextant, Great Quest)
+                if !otherLeads.isEmpty {
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("LEADS TOUCHING \(place.name.uppercased())")
+                        Text("OTHER LEADS TOUCHING \(place.name.uppercased())")
                             .font(BookFont.printSemiBold(10))
                             .tracking(1.1)
                             .foregroundStyle(BookTheme.crimsonSeal)
-                        ForEach(relatedLeads) { lead in
+                        ForEach(otherLeads) { lead in
                             tomeLeadLine(lead)
                         }
                     }
                 }
 
-                // What We Learned Here — Flowing Prose by Speaker
+                // What We Learned Here — Stable Chronological Order by Speaker
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text("WHAT WE LEARNED IN \(place.name.uppercased())")
+                        Text("VOICES IN \(place.name.uppercased())")
                             .font(BookFont.printSemiBold(10.5))
                             .tracking(1.2)
                             .foregroundStyle(BookTheme.crimsonSeal)
@@ -2306,13 +2262,11 @@ struct UltimatumTomeView: View {
                     }
                 }
 
-                // Cross-referenced clues heard in OTHER towns about this Virtue / Place
+                // Cross-referenced non-virtue Great Quest mentions heard in OTHER towns
                 if !elsewhereClues.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Rectangle().fill(BookTheme.inkRule.opacity(0.65)).frame(height: 0.8)
-                        Text(virtue != nil
-                             ? "HEARD ELSEWHERE ABOUT \(virtue!.name.uppercased()) & \(place.name.uppercased())"
-                             : "MENTIONED ELSEWHERE")
+                        Text("MENTIONED ELSEWHERE")
                             .font(BookFont.printSemiBold(10))
                             .tracking(1.1)
                             .foregroundStyle(BookTheme.crimsonSeal)
@@ -2353,122 +2307,344 @@ struct UltimatumTomeView: View {
         }
     }
 
-    private func virtueMarginDossier(_ v: CodexVirtueItem) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // Companion & Mantra written directly as handwritten book marginalia
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Companion:")
-                        .font(BookFont.hand(13.5))
-                        .foregroundStyle(BookTheme.handInkSoft)
-                    if v.companion.isEmpty {
-                        Text("Not yet met in \(v.town).")
-                            .font(BookFont.hand(15))
-                            .foregroundStyle(BookTheme.handInkSoft.opacity(0.75))
-                    } else if v.companion.hasSuffix("(You)") {
-                        Text(v.companion)
-                            .font(BookFont.hand(15.5))
-                            .foregroundStyle(BookTheme.handInk)
-                    } else {
-                        Text(v.hasCompanion ? "\(v.companion) — rides with our company." : "\(v.companion) — met in \(v.town).")
-                            .font(BookFont.hand(15.5))
-                            .foregroundStyle(BookTheme.handInk)
-                    }
-                }
+    // Fixed 5-Slot Fill-In-The-Blank Virtue Dossier (stays anchored as you play)
+    private func virtueFieldDossier(_ v: CodexVirtueItem, place: GazetteerPlace, relatedLeads: [CodexLeadItem]) -> some View {
+        let localTargets = Set(place.matchNames.map { BritanniaGazetteer.normalized($0) })
 
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text("Mantra:")
-                        .font(BookFont.hand(13.5))
-                        .foregroundStyle(BookTheme.handInkSoft)
-                    if v.mantra.isEmpty {
-                        Text("Not yet heard.")
-                            .font(BookFont.hand(14.5))
-                            .foregroundStyle(BookTheme.handInkSoft.opacity(0.75))
-                    } else {
-                        Text(v.mantra)
-                            .font(BookFont.hand(16.5))
-                            .foregroundStyle(BookTheme.handInk)
-                            .rotationEffect(.degrees(-1.2))
-                        if !v.mantraSource.isEmpty {
-                            Text("(\(v.mantraSource))")
-                                .font(BookFont.hand(13))
-                                .foregroundStyle(BookTheme.handInkSoft)
-                        }
-                    }
-                }
+        let mantraLeads = relatedLeads.filter { $0.topic.lowercased() == "mantra" }
+        let runeLeads   = relatedLeads.filter { $0.topic.lowercased() == "rune" }
+        let shrineLeads = relatedLeads.filter { $0.topic.lowercased() == "shrine" }
+        let stoneLeads  = relatedLeads.filter { $0.topic.lowercased() == "stone" }
 
-                HStack(alignment: .firstTextBaseline, spacing: 12) {
-                    HStack(spacing: 4) {
-                        Text("Rune:")
-                            .font(BookFont.hand(13.5))
-                            .foregroundStyle(BookTheme.handInkSoft)
-                        Text(v.hasRune ? "Found ✓" : "Unfound")
-                            .font(BookFont.hand(14.5))
-                            .foregroundStyle(v.hasRune ? BookTheme.sageInk : BookTheme.handInkSoft.opacity(0.8))
-                    }
-                    HStack(spacing: 4) {
-                        Text(v.stoneName.isEmpty ? "Stone:" : "\(v.stoneName) Stone:")
-                            .font(BookFont.hand(13.5))
-                            .foregroundStyle(BookTheme.handInkSoft)
-                        Text(v.hasStone ? "Found ✓" : "Unfound")
-                            .font(BookFont.hand(14.5))
-                            .foregroundStyle(v.hasStone ? BookTheme.sageInk : BookTheme.handInkSoft.opacity(0.8))
-                    }
-                    HStack(spacing: 4) {
-                        Text("Shrine:")
-                            .font(BookFont.hand(13.5))
-                            .foregroundStyle(BookTheme.handInkSoft)
-                        Text(v.isAvatar ? "Avatar ✓" : (v.readyForShrine ? "Ready for elevation" : "Seeking"))
-                            .font(BookFont.hand(14.5))
-                            .foregroundStyle(v.isAvatar ? BookTheme.sageInk : (v.readyForShrine ? BookTheme.crimsonSeal : BookTheme.handInkSoft.opacity(0.8)))
-                    }
-                }
-            }
+        let mantraClues = v.clues.filter { $0.category == "Mantra" }
+        let runeClues   = v.clues.filter { $0.category == "Rune" }
+        let shrineClues = v.clues.filter { $0.category == "Shrine" }
+        let stoneClues  = v.clues.filter { $0.category == "Stone" }
 
-            // Hawkwind's Counsel
-            if !v.hawkwindNote.isEmpty {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Hawkwind's latest counsel:")
-                        .font(BookFont.hand(13))
-                        .foregroundStyle(BookTheme.handInkSoft)
-                    Text("“\(v.hawkwindNote)”")
-                        .font(BookFont.hand(15))
-                        .foregroundStyle(BookTheme.handInk)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(.top, 2)
-            }
+        let companionText: String = {
+            if v.companion.isEmpty { return "— not yet met —" }
+            if v.companion.hasSuffix("(You)") { return v.companion }
+            return v.hasCompanion ? "\(v.companion) — rides with our company." : "\(v.companion) — met in \(v.town)."
+        }()
 
-            // Deeds Learned
+        let mantraText: String = {
+            if v.mantra.isEmpty { return "— not yet learned —" }
+            return v.mantraSource.isEmpty ? v.mantra : "\(v.mantra)  (\(v.mantraSource))"
+        }()
+
+        let shrineText = v.isAvatar ? "Avatar ✓" : (v.readyForShrine ? "Ready for elevation" : "Seeking")
+        let stoneLabel = v.stoneName.isEmpty ? "STONE" : "\(v.stoneName.uppercased()) STONE"
+
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("\(v.name.uppercased()) · FIELD DOSSIER")
+                .font(BookFont.printSemiBold(10))
+                .tracking(1.2)
+                .foregroundStyle(BookTheme.crimsonSeal)
+                .padding(.bottom, 6)
+
+            Rectangle().fill(BookTheme.inkRule).frame(height: 0.9)
+
+            // Slot 1: Companion
+            dossierSlotRow(
+                label: "COMPANION",
+                value: companionText,
+                valueColor: v.companion.isEmpty ? BookTheme.handInkSoft.opacity(0.65) : (v.hasCompanion ? BookTheme.sageInk : BookTheme.handInk),
+                isSolved: v.hasCompanion,
+                clues: [],
+                leads: [],
+                localTargets: localTargets,
+                extraNote: nil
+            )
+
+            Rectangle().fill(BookTheme.inkRule.opacity(0.55)).frame(height: 0.6)
+
+            // Slot 2: Mantra
+            dossierSlotRow(
+                label: "MANTRA",
+                value: mantraText,
+                valueColor: v.mantra.isEmpty ? BookTheme.handInkSoft.opacity(0.65) : BookTheme.handInk,
+                isSolved: !v.mantra.isEmpty,
+                clues: mantraClues,
+                leads: mantraLeads,
+                localTargets: localTargets,
+                extraNote: nil
+            )
+
+            Rectangle().fill(BookTheme.inkRule.opacity(0.55)).frame(height: 0.6)
+
+            // Slot 3: Rune
+            dossierSlotRow(
+                label: "RUNE",
+                value: v.hasRune ? "Found ✓" : "Unfound",
+                valueColor: v.hasRune ? BookTheme.sageInk : BookTheme.handInkSoft.opacity(0.75),
+                isSolved: v.hasRune,
+                clues: runeClues,
+                leads: runeLeads,
+                localTargets: localTargets,
+                extraNote: nil
+            )
+
+            Rectangle().fill(BookTheme.inkRule.opacity(0.55)).frame(height: 0.6)
+
+            // Slot 4: Shrine & Hawkwind Standing
+            dossierSlotRow(
+                label: "SHRINE",
+                value: shrineText,
+                valueColor: v.isAvatar ? BookTheme.sageInk : (v.readyForShrine ? BookTheme.crimsonSeal : BookTheme.handInkSoft.opacity(0.75)),
+                isSolved: v.isAvatar,
+                clues: shrineClues,
+                leads: shrineLeads,
+                localTargets: localTargets,
+                extraNote: v.hawkwindNote.isEmpty ? nil : ("Hawkwind", v.hawkwindNote)
+            )
+
+            Rectangle().fill(BookTheme.inkRule.opacity(0.55)).frame(height: 0.6)
+
+            // Slot 5: Virtue Stone
+            dossierSlotRow(
+                label: stoneLabel,
+                value: v.hasStone ? "Found ✓" : "Unfound",
+                valueColor: v.hasStone ? BookTheme.sageInk : BookTheme.handInkSoft.opacity(0.75),
+                isSolved: v.hasStone,
+                clues: stoneClues,
+                leads: stoneLeads,
+                localTargets: localTargets,
+                extraNote: nil
+            )
+
             if !v.deeds.isEmpty {
+                Rectangle().fill(BookTheme.inkRule.opacity(0.55)).frame(height: 0.6)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("Deeds noted:")
-                        .font(BookFont.hand(13))
-                        .foregroundStyle(BookTheme.handInkSoft)
+                    Text("DEEDS NOTED")
+                        .font(BookFont.printSemiBold(9))
+                        .tracking(0.9)
+                        .foregroundStyle(BookTheme.inkMid)
                     ForEach(v.deeds) { deed in
                         HStack(alignment: .top, spacing: 5) {
                             Text(deed.isPositive ? "+" : "−")
-                                .font(BookFont.hand(15))
+                                .font(BookFont.hand(14.5))
                                 .foregroundStyle(deed.isPositive ? BookTheme.sageInk : BookTheme.chalkRed)
                                 .frame(width: 12)
                             Text(deed.text)
-                                .font(BookFont.hand(14.5))
+                                .font(BookFont.hand(14))
                                 .foregroundStyle(deed.isPositive ? BookTheme.inkDark : BookTheme.chalkRed)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
                 }
-                .padding(.top, 2)
+                .padding(.vertical, 7)
+            }
+
+            Rectangle().fill(BookTheme.inkRule).frame(height: 0.9)
+        }
+    }
+
+    private func dossierSlotRow(
+        label: String,
+        value: String,
+        valueColor: Color,
+        isSolved: Bool,
+        clues: [CodexClueItem],
+        leads: [CodexLeadItem],
+        localTargets: Set<String>,
+        extraNote: (speaker: String, text: String)?
+    ) -> some View {
+        // Avoid duplicating a lead's exact quote if it's already shown via leads
+        let leadTexts = Set(leads.map { $0.text.lowercased() })
+        let distinctClues = clues.filter { !leadTexts.contains($0.text.lowercased()) }
+
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(label)
+                    .font(BookFont.printSemiBold(9.5))
+                    .tracking(0.9)
+                    .foregroundStyle(BookTheme.inkMid)
+                    .frame(width: 96, alignment: .leading)
+
+                Text(value)
+                    .font(BookFont.hand(15.5))
+                    .foregroundStyle(valueColor)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                Spacer(minLength: 4)
+            }
+
+            // Active leads attached directly to this slot (e.g. "Ask Cricket about Mantra")
+            if !leads.isEmpty || !distinctClues.isEmpty || extraNote != nil {
+                VStack(alignment: .leading, spacing: 5) {
+                    ForEach(leads) { lead in
+                        let highlight = !isSolved && !lead.completed
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(lead.completed ? "✓" : "→")
+                                    .font(BookFont.hand(14.5))
+                                    .foregroundStyle(lead.completed ? BookTheme.sageInk : BookTheme.crimsonSeal)
+                                Text("Ask \(lead.targetName)" + (lead.topic.isEmpty ? "" : " about \(lead.topic.capitalized)"))
+                                    .font(BookFont.hand(14.5))
+                                    .strikethrough(lead.completed, color: BookTheme.handInkSoft)
+                                    .foregroundStyle(lead.completed ? BookTheme.handInkSoft : BookTheme.crimsonSeal)
+                                Spacer(minLength: 4)
+                                if !lead.fromSpeaker.isEmpty {
+                                    Text("— \(lead.fromSpeaker)")
+                                        .font(BookFont.hand(12.5))
+                                        .foregroundStyle(BookTheme.inkFaint)
+                                }
+                            }
+                            Text("“\(lead.text)”")
+                                .font(BookFont.printBody(13.5))
+                                .foregroundStyle(lead.completed ? BookTheme.inkMid : BookTheme.inkDark)
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, highlight ? 8 : 6)
+                        .padding(.vertical, highlight ? 5 : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(highlight ? BookTheme.goldBright.opacity(0.16) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(highlight ? BookTheme.crimsonSeal.opacity(0.85) : BookTheme.inkRule)
+                                .frame(width: highlight ? 2.5 : 1.5)
+                        }
+                    }
+
+                    ForEach(distinctClues) { clue in
+                        let highlight = !isSolved
+                        let fromOtherTown = !clue.place.isEmpty && !localTargets.contains(BritanniaGazetteer.normalized(clue.place))
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                Text(highlight ? "★ \(clue.category.uppercased()) HINT" : "· \(clue.category.uppercased())")
+                                    .font(BookFont.printSemiBold(8.8))
+                                    .tracking(0.8)
+                                    .foregroundStyle(highlight ? BookTheme.crimsonSeal : BookTheme.inkFaint)
+                                if fromOtherTown {
+                                    Button {
+                                        tome.openPlace(matching: clue.place)
+                                    } label: {
+                                        Text([clue.speaker, clue.place].filter { !$0.isEmpty }.joined(separator: ", "))
+                                            .font(BookFont.hand(13))
+                                            .foregroundStyle(BookTheme.handInkSoft)
+                                            .underline(true, color: BookTheme.handLine)
+                                    }
+                                    .buttonStyle(.plain)
+                                } else if !clue.speaker.isEmpty {
+                                    Text("· \(clue.speaker)")
+                                        .font(BookFont.hand(13))
+                                        .foregroundStyle(BookTheme.handInkSoft)
+                                }
+                            }
+                            Text("“\(clue.text)”")
+                                .font(BookFont.printBody(14))
+                                .foregroundStyle(highlight ? BookTheme.inkDark : BookTheme.inkMid)
+                                .lineSpacing(3)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.horizontal, highlight ? 8 : 6)
+                        .padding(.vertical, highlight ? 5 : 3)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(highlight ? BookTheme.goldBright.opacity(0.14) : Color.clear)
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(highlight ? BookTheme.crimsonSeal.opacity(0.85) : BookTheme.inkRule)
+                                .frame(width: highlight ? 2.5 : 1.5)
+                        }
+                    }
+
+                    if let extra = extraNote {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("\(extra.speaker)'s counsel:")
+                                .font(BookFont.hand(12.5))
+                                .foregroundStyle(BookTheme.handInkSoft)
+                            Text("“\(extra.text)”")
+                                .font(BookFont.hand(14.5))
+                                .foregroundStyle(BookTheme.handInk)
+                                .textSelection(.enabled)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(.leading, 8)
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(BookTheme.handInk.opacity(0.4)).frame(width: 1.8)
+                        }
+                    }
+                }
+                .padding(.leading, 14)
             }
         }
-        .padding(.leading, 12)
-        .padding(.vertical, 4)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .leading) {
-            Rectangle()
-                .fill(BookTheme.handInk.opacity(0.48))
-                .frame(width: 2.2)
+        .padding(.vertical, 7)
+    }
+
+    // Fixed Town Directory Slot (Merchants, Wares & Apothecary)
+    private func gazetteerTownDirectorySection(
+        localTrades: [TradeSighting],
+        apothecaryQuotes: [PlaceApothecaryQuote]
+    ) -> some View {
+        let hasAny = !localTrades.isEmpty || !apothecaryQuotes.isEmpty
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("TOWN DIRECTORY · MERCHANTS & APOTHECARY")
+                    .font(BookFont.printSemiBold(10))
+                    .tracking(1.1)
+                    .foregroundStyle(BookTheme.crimsonSeal)
+                Spacer(minLength: 4)
+                if !localTrades.isEmpty {
+                    Button {
+                        tome.openMerchants()
+                    } label: {
+                        Text("Compare all towns →")
+                            .font(BookFont.hand(13))
+                            .foregroundStyle(BookTheme.handInk)
+                            .underline(true, color: BookTheme.handLine)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if !hasAny {
+                Text("No shops or apothecaries noted here yet.")
+                    .font(BookFont.hand(14))
+                    .foregroundStyle(BookTheme.handInkSoft.opacity(0.65))
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(BookTheme.inkRule.opacity(0.6)).frame(width: 1.5)
+                    }
+            } else {
+                if !localTrades.isEmpty {
+                    gazetteerLocalTradesSection(localTrades)
+                }
+                if !apothecaryQuotes.isEmpty {
+                    let vendorName = apothecaryQuotes.first(where: { !$0.vendor.isEmpty })?.vendor ?? ""
+                    let heading = vendorName.isEmpty ? "Apothecary:" : "Apothecary (\(vendorName)):"
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(heading)
+                            .font(BookFont.hand(14))
+                            .foregroundStyle(BookTheme.handInkSoft)
+                        FlowWrapLayout(horizontalSpacing: 10, verticalSpacing: 3) {
+                            ForEach(apothecaryQuotes, id: \.herbId) { q in
+                                Button {
+                                    tome.openHerbarium(herbId: q.herbId)
+                                } label: {
+                                    let priceStr = q.price > 0 ? " (\(q.isBest ? "★ " : "")\(q.price) gp)" : ""
+                                    Text(q.herbName + priceStr)
+                                        .font(BookFont.hand(14.5))
+                                        .foregroundStyle(q.isBest ? BookTheme.sageInk : BookTheme.handInk)
+                                        .underline(true, color: BookTheme.handLine)
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    .padding(.leading, 12)
+                    .padding(.vertical, 3)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(BookTheme.sageInk.opacity(0.45))
+                            .frame(width: 2)
+                    }
+                }
+            }
         }
     }
 
@@ -3072,16 +3248,19 @@ struct UltimatumTomeView: View {
                     }
                     .buttonStyle(.plain)
                 }
-                if !item.topic.isEmpty && item.topic.lowercased() != "introduction" {
+                if item.isQuestClue {
+                    let topicBadge = (!item.topic.isEmpty && item.topic.lowercased() != "introduction")
+                        ? "★ \(item.topic.uppercased()) HINT"
+                        : "★ IMPORTANT HINT"
+                    Text(topicBadge)
+                        .font(BookFont.printSemiBold(8.8))
+                        .tracking(0.8)
+                        .foregroundStyle(BookTheme.crimsonSeal)
+                } else if !item.topic.isEmpty && item.topic.lowercased() != "introduction" {
                     Text(item.topic.uppercased())
                         .font(BookFont.printSemiBold(9))
                         .tracking(0.8)
-                        .foregroundStyle(item.isQuestClue ? BookTheme.crimsonSeal : BookTheme.inkFaint)
-                } else if item.isQuestClue {
-                    Text("CLUE")
-                        .font(BookFont.printSemiBold(8.5))
-                        .tracking(0.8)
-                        .foregroundStyle(BookTheme.crimsonSeal)
+                        .foregroundStyle(BookTheme.inkFaint)
                 }
 
                 Spacer()
@@ -3125,6 +3304,17 @@ struct UltimatumTomeView: View {
                     .onTapGesture {
                         journal.beginEditingNote(forPassage: item)
                     }
+            }
+        }
+        .padding(.horizontal, item.isQuestClue ? 8 : 0)
+        .padding(.vertical, item.isQuestClue ? 5 : 0)
+        .background(item.isQuestClue ? BookTheme.goldBright.opacity(0.13) : Color.clear)
+        .clipShape(RoundedRectangle(cornerRadius: 4))
+        .overlay(alignment: .leading) {
+            if item.isQuestClue {
+                Rectangle()
+                    .fill(BookTheme.crimsonSeal.opacity(0.8))
+                    .frame(width: 2.5)
             }
         }
     }
@@ -3257,71 +3447,46 @@ struct UltimatumTomeView: View {
         let categoriesPresent = TradeCategory.allCases.filter { cat in
             sightings.contains(where: { $0.category == cat })
         }
-        let cols = [GridItem(.adaptive(minimum: 156), spacing: 10)]
 
-        return VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Merchants & wares noted here:")
-                    .font(BookFont.hand(13.5))
-                    .foregroundStyle(BookTheme.handInkSoft)
-                Spacer(minLength: 4)
-                Button {
-                    tome.openMerchants()
-                } label: {
-                    Text("Compare all towns →")
-                        .font(BookFont.hand(13))
-                        .foregroundStyle(BookTheme.handInk)
-                        .underline(true, color: BookTheme.handLine)
-                }
-                .buttonStyle(.plain)
-            }
-
+        return VStack(alignment: .leading, spacing: 5) {
             ForEach(categoriesPresent) { cat in
                 let items = sightings.filter { $0.category == cat }
                 let shopName = items.first(where: { !$0.shop.isEmpty })?.shop ?? ""
 
-                VStack(alignment: .leading, spacing: 3) {
-                    if cat == .healer {
-                        HStack(spacing: 5) {
-                            Text("Healer:")
-                                .font(BookFont.hand(14))
-                                .foregroundStyle(BookTheme.handInkSoft)
-                            Text(shopName.isEmpty ? "Available" : shopName)
-                                .font(BookFont.hand(14.5))
-                                .foregroundStyle(BookTheme.handInk)
-                        }
-                    } else {
-                        Text(shopName.isEmpty ? "\(cat.sectionTitle):" : "\(shopName) (\(cat.sectionTitle)):")
-                            .font(BookFont.hand(13.5))
+                if cat == .healer {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Text("Healer:")
+                            .font(BookFont.hand(14))
                             .foregroundStyle(BookTheme.handInkSoft)
-
-                        LazyVGrid(columns: cols, alignment: .leading, spacing: 3) {
-                            ForEach(items) { s in
-                                let best = isBestTradePrice(s)
-                                HStack(spacing: 4) {
-                                    Text(s.item)
-                                        .font(BookFont.hand(14.5))
-                                        .foregroundStyle(BookTheme.handInk)
-                                        .lineLimit(1)
-                                    Spacer(minLength: 2)
-                                    if s.price > 0 {
-                                        Text(best ? "★ \(s.price) gp" : "\(s.price) gp")
-                                            .font(BookFont.hand(14.5))
-                                            .foregroundStyle(best ? BookTheme.sageInk : BookTheme.handInkSoft)
-                                    } else {
-                                        Text("sold")
-                                            .font(BookFont.hand(13.5))
-                                            .foregroundStyle(BookTheme.handInkSoft)
-                                    }
-                                }
-                            }
-                        }
+                        Text(shopName.isEmpty ? "Available" : shopName)
+                            .font(BookFont.hand(14.5))
+                            .foregroundStyle(BookTheme.handInk)
                     }
+                } else {
+                    let heading = shopName.isEmpty ? "\(cat.sectionTitle):" : "\(shopName):"
+                    let summary = items.map { s -> String in
+                        if s.price > 0 {
+                            let mark = isBestTradePrice(s) ? "★ " : ""
+                            if s.item.hasSuffix(")") {
+                                return "\(s.item) · \(mark)\(s.price) gp"
+                            }
+                            return "\(s.item) (\(mark)\(s.price) gp)"
+                        }
+                        return s.item
+                    }.joined(separator: ", ")
+
+                    (Text(heading + " ")
+                        .font(BookFont.hand(14))
+                        .foregroundStyle(BookTheme.handInkSoft)
+                    + Text(summary)
+                        .font(BookFont.hand(14.5))
+                        .foregroundStyle(BookTheme.handInk))
+                    .fixedSize(horizontal: false, vertical: true)
                 }
             }
         }
         .padding(.leading, 12)
-        .padding(.vertical, 4)
+        .padding(.vertical, 3)
         .overlay(alignment: .leading) {
             Rectangle()
                 .fill(BookTheme.handInk.opacity(0.45))
@@ -3347,7 +3512,7 @@ struct UltimatumTomeView: View {
            lowerText == "well." {
             return false
         }
-        // Always include companion / Lord British / Hawkwind introductions and job remarks
+        // Always include companion / Lord British / Hawkwind substantive remarks
         let speakerLower = item.speaker.lowercased()
         if speakerLower.contains("lord british") || speakerLower.contains("hawkwind") {
             return true
@@ -3358,14 +3523,12 @@ struct UltimatumTomeView: View {
                 return true
             }
         }
-        // Include substantive non-intro topics (custom keywords asked!)
-        if !lowerTopic.isEmpty && lowerTopic != "introduction" && lowerTopic != "name" && lowerTopic != "job" {
-            return true
-        }
-        // Include notable keyword mentions in prose
+        // Include notable keyword mentions in prose (without flooding Notable with casual chatter)
         let interestingTokens = ["rune", "mantra", "shrine", "stone", "bell", "book", "candle",
                                  "codex", "abyss", "mandrake", "nightshade", "sextant", "horn",
-                                 "wheel", "skull", "mystic", "balloon", "join", "avatar", "ask "]
+                                 "wheel", "skull", "mystic", "balloon", "join", "avatar",
+                                 "buried", "end of a hall", "end of the hall", "knows of",
+                                 "ask ", "moongate", "trammel", "felucca"]
         return interestingTokens.contains(where: { lowerText.contains($0) })
     }
 
@@ -3383,18 +3546,19 @@ struct UltimatumTomeView: View {
             }
             buckets[key]?.items.append(item)
         }
-        return order.compactMap { key in
+        // Keep speakers in stable chronological order so the folio doesn't shuffle as you play
+        return order.compactMap { key -> PersonPassageGroup? in
             guard let b = buckets[key] else { return nil }
             return PersonPassageGroup(speaker: b.speaker, place: b.place, passages: b.items)
         }
     }
 
-    private func cluesHeardElsewhere(for place: GazetteerPlace, virtue: CodexVirtueItem?) -> [CodexClueItem] {
+    private func cluesHeardElsewhere(for place: GazetteerPlace, virtue: CodexVirtueItem?, excludeVirtueClues: Bool = false) -> [CodexClueItem] {
         let targets = Set(place.matchNames.map { BritanniaGazetteer.normalized($0) })
         var results: [CodexClueItem] = []
         var seen = Set<String>()
 
-        if let virtue {
+        if !excludeVirtueClues, let virtue {
             for clue in virtue.clues {
                 let p = BritanniaGazetteer.normalized(clue.place)
                 if !targets.contains(p) && seen.insert(clue.id).inserted {

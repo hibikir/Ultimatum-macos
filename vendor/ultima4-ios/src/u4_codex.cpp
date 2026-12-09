@@ -191,6 +191,8 @@ static const AskConceptSpec kAskConcepts[] = {
 // Notable referral targets across Britannia (used only to link "Ask X" clues
 // to the target person once the player has actually heard the referral).
 static const char *const kKnownLeadTargets[] = {
+    "Pepper", "Terrin", "William", "Ankh", "Sprite", "Christen", "Winthrop",
+    "Azure", "Mitre", "Vorpal", "Flamis",
     "Cricket", "Julio", "Blissful", "Nostro", "Aesop", "Zorin", "Antos",
     "Zircon", "Heywood", "Faultless", "Demitry", "Barren", "Alkerion",
     "Mischief", "Garam", "Ambule", "Talfourd", "Kline", "Virgil",
@@ -1230,10 +1232,12 @@ void addUniqueClue(std::vector<ClueRecord> &list,
 }
 
 bool isFillerPassage(const std::string &textLower) {
-    if (textLower.size() < 12) return true;
+    // Preserve terse referral lines like "Ask Cricket!" or "Ask Nate!"
+    bool isShortReferral = (containsWord(textLower, "ask") || containsWord(textLower, "seek"));
+    if (textLower.size() < 12 && !isShortReferral) return true;
     if (textLower == "fine." || textLower == "well." || textLower == "good." ||
         textLower == "bye." || textLower == "farewell." ||
-        textLower == "that i cannot help thee with." ||
+        containsSubstring(textLower, "cannot help thee with") ||
         textLower == "i cannot join thee." ||
         textLower == "i do not need thy gold. keep it!" ||
         textLower == "i do not need thy gold.  keep it!") {
@@ -1251,6 +1255,24 @@ bool isFillerPassage(const std::string &textLower) {
     return false;
 }
 
+std::string inferReferralTopicFromTarget(const std::string &targetLower) {
+    // Only called AFTER the player has actually heard a direct referral ("Ask X!")
+    // whose preceding Y/N question wasn't saved in an older topics.txt.
+    static const char *const kMantraKeepers[] = {
+        "cricket", "julio", "ambule", "barren", "singsong", "faultless", "blissful"
+    };
+    for (const char *name : kMantraKeepers) {
+        if (targetLower == name) return "mantra";
+    }
+    static const char *const kRuneKeepers[] = {
+        "pepper", "terrin", "william", "nostro", "zircon", "ankh", "talfourd", "vorpal"
+    };
+    for (const char *name : kRuneKeepers) {
+        if (targetLower == name) return "rune";
+    }
+    return "";
+}
+
 std::string detectLeadTopic(const std::string &textLower) {
     static const char *const kTopics[] = {
         "mantra", "rune", "stone", "shrine", "nightshade", "mandrake",
@@ -1265,14 +1287,37 @@ std::string detectLeadTopic(const std::string &textLower) {
     return "";
 }
 
+bool isQuestTopicName(const std::string &topicLower) {
+    if (topicLower.size() < 3) return false;
+    static const char *const kQuestTopics[] = {
+        "rune", "mant", "shri", "ston", "bell", "book", "cand", "word",
+        "pass", "key", "alta", "code", "abys", "axio", "mand", "nigh",
+        "sext", "myst", "horn", "whee", "skul", "ball", "moon", "gate",
+        "tram", "felu"
+    };
+    for (const char *qt : kQuestTopics) {
+        size_t qlen = std::strlen(qt);
+        if (topicLower.size() >= qlen && topicLower.compare(0, qlen, qt) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 bool zu4_codex_is_quest_clue(const std::string &text,
                              const std::string &speaker,
-                             const std::string &place) {
+                             const std::string &place,
+                             const std::string &topic) {
     std::string clean = cleanReflow(text);
     std::string low = toLowerStr(clean);
     if (isFillerPassage(low)) return false;
+
+    std::string topicLow = toLowerStr(cleanReflow(topic));
+    if (isQuestTopicName(topicLow)) {
+        return true;
+    }
 
     static const char *const kSignals[] = {
         "mantra", "rune", "shrine", "stone", "bell", "book", "candle",
@@ -1280,6 +1325,8 @@ bool zu4_codex_is_quest_clue(const std::string &text,
         "key of 3", "word of passage", "syllable", "codex", "abyss", "axiom",
         "wheel", "balloon", "sextant", "mystic", "horn", "moongate", "gate spell",
         "trammel", "felucca",
+        "buried", "end of a hall", "end of the hall", "southwest corner",
+        "secret door", "secret passage", "treasure chamber", "knows of",
         "deceit", "despise", "destard", "wrong", "covetous", "shame", "hythloth",
         "lat-", "long-", "latitude", "longitude", "pub", "tavern", "barkeep",
         "avatar", "principle", "beh...", "'ahm'", "'mu'", "'ra'", "'cah'",
@@ -1288,7 +1335,9 @@ bool zu4_codex_is_quest_clue(const std::string &text,
     for (const char *sig : kSignals) {
         if (containsSubstring(low, sig)) return true;
     }
-    if ((containsWord(low, "ask") || containsWord(low, "seek")) &&
+    if ((containsWord(low, "ask") || containsWord(low, "seek") ||
+         containsSubstring(low, "knows of") || containsSubstring(low, "knows where") ||
+         containsSubstring(low, "knows the")) &&
         !containsSubstring(low, "ask too many") &&
         !containsSubstring(low, "what dost thou ask")) {
         for (const char *target : kKnownLeadTargets) {
@@ -1335,8 +1384,8 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         g_questItems[q].clues.clear();
     }
 
-    // 2. Populate live SaveGame facts
-    if (c && c->saveGame) {
+    // 2. Populate live SaveGame facts (only once a real savegame is loaded)
+    if (c && c->saveGame && c->saveGame->members > 0) {
         const SaveGame *sg = c->saveGame;
         for (int v = 0; v < 8; ++v) {
             uint8_t bit = (uint8_t)(1u << v);
@@ -1431,8 +1480,11 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         }
     }
 
-    // Track speakers the player has actually spoken to (to mark leads complete)
-    std::set<std::string> spokenSpeakers;
+    // Track substantive/clue replies per speaker (so merely bumping into an NPC
+    // earlier and asking "health" doesn't prematurely cross off an open lead).
+    std::set<std::string> clueSpeakers;
+    std::map<std::string, std::vector<std::string>> speakerClueTexts;
+    std::map<std::string, std::set<std::string>> speakerClueTopics;
     bool hasVer = false, hasAmo = false, hasCor = false;
     bool sawMulPride = false, sawHumilityReverse = false;
     std::string mulSource;
@@ -1447,13 +1499,21 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         std::string low = toLowerStr(text);
         std::string spLow = toLowerStr(speaker);
         std::string plLow = toLowerStr(place);
+        std::string topicLow = toLowerStr(cleanReflow(p.topic));
 
         if (!spLow.empty()) {
-            spokenSpeakers.insert(spLow);
             for (int v = 0; v < 8; ++v) {
                 if (g_virtues[v].hasCompanion) continue;
                 if (spLow == toLowerStr(kVirtueMeta[v].companion)) {
                     g_virtues[v].companion = kVirtueMeta[v].companion;
+                }
+            }
+            if (!isFillerPassage(low) &&
+                zu4_codex_is_quest_clue(text, speaker, place, p.topic)) {
+                clueSpeakers.insert(spLow);
+                speakerClueTexts[spLow].push_back(low);
+                if (!topicLow.empty()) {
+                    speakerClueTopics[spLow].insert(topicLow);
                 }
             }
         }
@@ -1535,16 +1595,20 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         int vIdx = virtueFromTextOrPlace(low, plLow);
         if (vIdx >= 0 && vIdx < 8) {
             if (containsWord(low, "mantra") || containsSubstring(low, "beh...") ||
+                (topicLow.size() >= 4 && topicLow.compare(0, 4, "mant") == 0) ||
                 containsSubstring(low, "'ahm'") || containsSubstring(low, "'mu'") ||
                 containsSubstring(low, "'ra'") || containsSubstring(low, "'cah'") ||
                 containsSubstring(low, "'summ'") || containsSubstring(low, "'om'") ||
                 containsSubstring(low, "'lum'") || containsSubstring(low, "'mul'")) {
                 addUniqueClue(g_virtues[vIdx].clues, "Mantra", speaker, place, text);
-            } else if (containsWord(low, "rune")) {
+            } else if (containsWord(low, "rune") ||
+                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "rune") == 0)) {
                 addUniqueClue(g_virtues[vIdx].clues, "Rune", speaker, place, text);
-            } else if (containsWord(low, "shrine")) {
+            } else if (containsWord(low, "shrine") ||
+                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "shri") == 0)) {
                 addUniqueClue(g_virtues[vIdx].clues, "Shrine", speaker, place, text);
-            } else if (containsWord(low, "stone") || containsWord(low, kVirtueMeta[vIdx].dungeonWord)) {
+            } else if (containsWord(low, "stone") || containsWord(low, kVirtueMeta[vIdx].dungeonWord) ||
+                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "ston") == 0)) {
                 if (containsWord(low, kVirtueMeta[vIdx].stoneWord) && containsWord(low, "stone")) {
                     g_virtues[vIdx].stoneName = kVirtueMeta[vIdx].stoneName;
                 }
@@ -1588,8 +1652,10 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         if (containsWord(low, "skull")) addQuestClue(Q_SKULL, "Lore");
         if (containsWord(low, "balloon")) addQuestClue(Q_BALLOON, "Lore");
 
-        // --- Active Leads ("Ask X about Y" / "pub in Z") ---
-        if ((containsWord(low, "ask") || containsWord(low, "seek")) &&
+        // --- Active Leads ("Ask X about Y" / "X knows of the Rune" / "pub in Z") ---
+        if ((containsWord(low, "ask") || containsWord(low, "seek") ||
+             containsSubstring(low, "knows of") || containsSubstring(low, "knows where") ||
+             containsSubstring(low, "knows the")) &&
             !containsSubstring(low, "ask too many") &&
             !containsSubstring(low, "what dost thou ask")) {
             std::string leadTopic = detectLeadTopic(low);
@@ -1599,15 +1665,32 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
                 if (tLow == spLow) continue; // Don't refer to self
                 if (containsWord(low, tLow)) {
                     matchedTarget = true;
+                    std::string effectiveTopic = leadTopic;
+                    if (effectiveTopic.empty()) {
+                        effectiveTopic = inferReferralTopicFromTarget(tLow);
+                    }
                     bool dup = false;
                     for (const auto &l : g_leads) {
-                        if (toLowerStr(l.targetName) == tLow && l.topic == leadTopic) {
+                        if (toLowerStr(l.targetName) == tLow && l.topic == effectiveTopic) {
                             dup = true;
                             break;
                         }
                     }
                     if (!dup) {
-                        g_leads.push_back({target, leadTopic, speaker, place, text, false});
+                        g_leads.push_back({target, effectiveTopic, speaker, place, text, false});
+                    }
+                    // Also file virtue-specific referrals into the virtue's clue slot
+                    // (e.g., "Ask Cricket!" in Britain -> Compassion Mantra slot)
+                    if (vIdx >= 0 && vIdx < 8) {
+                        if (effectiveTopic == "mantra") {
+                            addUniqueClue(g_virtues[vIdx].clues, "Mantra", speaker, place, text);
+                        } else if (effectiveTopic == "rune") {
+                            addUniqueClue(g_virtues[vIdx].clues, "Rune", speaker, place, text);
+                        } else if (effectiveTopic == "shrine") {
+                            addUniqueClue(g_virtues[vIdx].clues, "Shrine", speaker, place, text);
+                        } else if (effectiveTopic == "stone") {
+                            addUniqueClue(g_virtues[vIdx].clues, "Stone", speaker, place, text);
+                        }
                     }
                     break;
                 }
@@ -1657,13 +1740,59 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
             (hasCor ? "COR" : "?");
     }
 
-    // Mark leads completed if the player has spoken to that named NPC
+    // Mark leads completed only when the player actually obtained the relevant
+    // information (not merely because they once greeted the NPC earlier).
     for (auto &lead : g_leads) {
         std::string tLow = toLowerStr(lead.targetName);
-        for (const std::string &sp : spokenSpeakers) {
-            if (sp == tLow || containsWord(sp, tLow)) {
+        int leadVirtue = virtueFromTextOrPlace(toLowerStr(lead.text), toLowerStr(lead.fromPlace));
+
+        // 1. If the underlying Mantra/Rune for that virtue is already learned/found, lead is satisfied.
+        if (leadVirtue >= 0 && leadVirtue < 8) {
+            if (lead.topic == "mantra" && !g_virtues[leadVirtue].mantra.empty()) {
                 lead.completed = true;
-                break;
+                continue;
+            }
+            if (lead.topic == "rune" && g_virtues[leadVirtue].hasRune) {
+                lead.completed = true;
+                continue;
+            }
+        }
+
+        // 2. Otherwise mark complete only if the target actually gave a clue reply
+        //    (matching the lead's topic when known).
+        for (const std::string &sp : clueSpeakers) {
+            if (sp == tLow || containsWord(sp, tLow)) {
+                if (lead.topic.empty()) {
+                    lead.completed = true;
+                    break;
+                }
+                std::string topicPrefix = lead.topic.size() >= 4 ? lead.topic.substr(0, 4) : lead.topic;
+                bool topicMatched = false;
+                auto tIt = speakerClueTopics.find(sp);
+                if (tIt != speakerClueTopics.end()) {
+                    for (const std::string &ansTopic : tIt->second) {
+                        if (ansTopic.size() >= topicPrefix.size() &&
+                            ansTopic.compare(0, topicPrefix.size(), topicPrefix) == 0) {
+                            topicMatched = true;
+                            break;
+                        }
+                    }
+                }
+                if (!topicMatched) {
+                    auto txtIt = speakerClueTexts.find(sp);
+                    if (txtIt != speakerClueTexts.end()) {
+                        for (const std::string &ansText : txtIt->second) {
+                            if (containsSubstring(ansText, lead.topic)) {
+                                topicMatched = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (topicMatched) {
+                    lead.completed = true;
+                    break;
+                }
             }
         }
     }

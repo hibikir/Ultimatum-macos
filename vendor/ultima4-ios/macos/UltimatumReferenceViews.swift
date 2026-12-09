@@ -183,6 +183,8 @@ final class UltimatumReferenceModel: ObservableObject {
 
     @Published var worldMapImage: NSImage? = nil
     @Published var hasWorld: Bool = false
+    @Published var hasSextant: Bool = false
+    @Published var positionKnown: Bool = false
     @Published var playerX: Int = 0
     @Published var playerY: Int = 0
     @Published var inSubmap: Bool = false
@@ -244,6 +246,8 @@ final class UltimatumReferenceModel: ObservableObject {
         var raw = Zu4DesktopAtlasState()
         zu4_desktop_get_atlas_state(&raw)
         hasWorld = raw.hasWorld != 0
+        hasSextant = raw.hasSextant != 0
+        positionKnown = raw.positionKnown != 0
         playerX = Int(raw.playerX)
         playerY = Int(raw.playerY)
         inSubmap = raw.inSubmap != 0
@@ -469,6 +473,7 @@ struct UltimatumAtlasView: View {
     @State private var showMoongates: Bool = true
     @State private var showDungeons: Bool = false
     @State private var showGrid: Bool = true
+    @State private var selectedFromPhase: Int = 1
     @State private var selectedDestPhase: Int = 1 // Default target: Britain / Castle Britannia
     @State private var hoveredLabel: String = ""
 
@@ -665,7 +670,7 @@ struct UltimatumAtlasView: View {
 
                                 landmarksOverlay(side: side)
 
-                                if model.hasWorld {
+                                if model.hasWorld && model.positionKnown {
                                     playerMarker(side: side)
                                 }
                             }
@@ -695,19 +700,21 @@ struct UltimatumAtlasView: View {
                     Text(hoveredLabel)
                         .font(BookFont.printIndex(12, bold: true))
                         .foregroundStyle(BookTheme.inkDark)
-                } else if model.hasWorld {
+                } else if model.hasWorld && model.positionKnown {
                     HStack(spacing: 6) {
                         Text(model.nearestSummary)
                             .font(BookFont.printIndex(12, bold: true))
                             .foregroundStyle(BookTheme.inkDark)
-                        Text("·")
-                            .foregroundStyle(BookTheme.inkFaint)
-                        Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))")
-                            .font(BookFont.magicMono(10.5, weight: .semibold))
-                            .foregroundStyle(BookTheme.handInk)
-                        Text("(\(model.playerX), \(model.playerY))")
-                            .font(BookFont.magicMono(10, weight: .regular))
-                            .foregroundStyle(BookTheme.inkFaint)
+                        if model.hasSextant {
+                            Text("·")
+                                .foregroundStyle(BookTheme.inkFaint)
+                            Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))")
+                                .font(BookFont.magicMono(10.5, weight: .semibold))
+                                .foregroundStyle(BookTheme.handInk)
+                            Text("(\(model.playerX), \(model.playerY))")
+                                .font(BookFont.magicMono(10, weight: .regular))
+                                .foregroundStyle(BookTheme.inkFaint)
+                        }
                     }
                 } else {
                     Text("The Realm of Britannia — Hover a landmark for details.")
@@ -903,12 +910,21 @@ struct UltimatumAtlasView: View {
                                 .tracking(0.8)
                                 .foregroundStyle(BookTheme.magicTeal)
                         }
-                        if model.hasWorld {
+                        if model.hasWorld && model.positionKnown {
                             Text(model.nearestSummary.isEmpty ? "Britannia" : model.nearestSummary)
                                 .font(BookFont.magic(12.5, weight: .semibold))
                                 .foregroundStyle(BookTheme.magicText)
-                            Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))  ·  (\(model.playerX), \(model.playerY))")
-                                .font(BookFont.magicMono(10, weight: .medium))
+                            if model.hasSextant {
+                                Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))  ·  (\(model.playerX), \(model.playerY))")
+                                    .font(BookFont.magicMono(10, weight: .medium))
+                                    .foregroundStyle(BookTheme.magicMuted)
+                            }
+                        } else if model.hasWorld {
+                            Text("Wilds of Britannia")
+                                .font(BookFont.magic(12.5, weight: .semibold))
+                                .foregroundStyle(BookTheme.magicText)
+                            Text("Bearings unmeasured on open land or sea.")
+                                .font(BookFont.magic(10, weight: .regular))
                                 .foregroundStyle(BookTheme.magicMuted)
                         } else {
                             Text("Not in Britannia yet")
@@ -1009,7 +1025,7 @@ struct UltimatumAtlasView: View {
 
                     // Moongate Jump Planner (Parchment card + Handwritten advice)
                     if model.hasWorld {
-                        let fromPhase = model.nearestMoongatePhase
+                        let fromPhase = model.positionKnown ? model.nearestMoongatePhase : selectedFromPhase
                         let phasesToWait = (fromPhase - model.trammelPhase + 8) % 8
                         VStack(alignment: .leading, spacing: 6) {
                             Text("PASSAGE PLANNER")
@@ -1017,13 +1033,28 @@ struct UltimatumAtlasView: View {
                                 .tracking(1.1)
                                 .foregroundStyle(BookTheme.crimsonSeal)
 
-                            HStack(spacing: 5) {
-                                Text("Nearest gate:")
-                                    .font(BookFont.printBody(12))
-                                    .foregroundStyle(BookTheme.inkMid)
-                                Text("\(moongatePhaseSymbol(fromPhase)) \(moongateTownName(fromPhase))")
-                                    .font(BookFont.printIndex(12.5, bold: true))
-                                    .foregroundStyle(BookTheme.inkDark)
+                            if model.positionKnown {
+                                HStack(spacing: 5) {
+                                    Text("Nearest gate:")
+                                        .font(BookFont.printBody(12))
+                                        .foregroundStyle(BookTheme.inkMid)
+                                    Text("\(moongatePhaseSymbol(fromPhase)) \(moongateTownName(fromPhase))")
+                                        .font(BookFont.printIndex(12.5, bold: true))
+                                        .foregroundStyle(BookTheme.inkDark)
+                                }
+                            } else {
+                                HStack(spacing: 6) {
+                                    Text("From gate:")
+                                        .font(BookFont.printBody(12))
+                                        .foregroundStyle(BookTheme.inkMid)
+                                    Picker("From gate", selection: $selectedFromPhase) {
+                                        ForEach(0..<8, id: \.self) { p in
+                                            Text("\(moongatePhaseSymbol(p)) \(moongateTownName(p))").tag(p)
+                                        }
+                                    }
+                                    .labelsHidden()
+                                    .controlSize(.small)
+                                }
                             }
                             HStack(spacing: 6) {
                                 Text("Destination:")
@@ -2439,9 +2470,9 @@ struct UltimatumGrimoireSpreadView: View {
                                             .foregroundStyle(isBest ? BookTheme.sageInk : BookTheme.handInk)
                                             .rotationEffect(.degrees(-1.2))
                                     } else {
-                                        Text("sold here (ask price)")
+                                        Text("price unasked")
                                             .font(BookFont.hand(13))
-                                            .foregroundStyle(BookTheme.handInkSoft.opacity(0.8))
+                                            .foregroundStyle(BookTheme.handInkSoft.opacity(0.75))
                                     }
                                 }
                                 .padding(.vertical, 1)

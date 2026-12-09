@@ -296,6 +296,7 @@ static void handleKeyDownEvent(const SDL_Event &event, Controller *controller, u
 		case SDLK_LEFT: key = U4_LEFT; break;
 		case SDLK_RIGHT: key = U4_RIGHT; break;
 		case SDLK_BACKSPACE: case SDLK_DELETE: key = U4_BACKSPACE; break;
+		case SDLK_KP_ENTER: key = '\r'; break;
 		default: break;
 	}
 
@@ -394,7 +395,8 @@ void EventHandler::run() {
     while (!ended && !controllerDone) {
         SDL_Event event;
 
-        while (SDL_PollEvent(&event)) {
+        while (!ended && !controllerDone && SDL_PollEvent(&event)) {
+            if (ended || controllerDone) break;
 #ifdef ZU4_IOS
             if (handleMobileLifecycle(event)) continue;
             if (mobileInputBlocked(event)) continue;

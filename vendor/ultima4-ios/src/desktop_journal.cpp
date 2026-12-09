@@ -320,9 +320,9 @@ void zu4_desktop_journal_load(const std::string &saveDirectory) {
         zu4_error(ZU4_LOG_WRN,
                   "Journal notes could not be read; preserved on disk and editing disabled.");
     }
-    rebuildFilteredPassages();
     zu4_codex_load_deeds(saveDirectory);
     zu4_grimoire_load(saveDirectory);
+    rebuildFilteredPassages();
     notifyHostChanged();
 }
 
@@ -381,14 +381,27 @@ void zu4_desktop_journal_observe(const std::string &text,
 
 void zu4_desktop_journal_dialogue(const std::string &text,
                                   Person *talker,
-                                  const std::string &topic) {
+                                  const std::string &topic,
+                                  const std::string &speakerOverride) {
     if (text.empty() || !c || !c->location || !c->location->map) return;
     const std::string place = c->location->map->getName();
-    std::string speaker = speakerLabelFor(talker);
+    std::string speaker = speakerLabelFor(talker, speakerOverride);
     const std::string source =
         speaker.empty() ? ("Conversation in " + place) : (speaker + " in " + place);
     zu4_desktop_journal_observe(text, source, speaker, place,
                                 speaker.empty() ? "conversation" : "person", topic);
+}
+
+void zu4_desktop_journal_vendor_dialogue(const std::string &text) {
+    if (text.empty() || !c || !c->location || !c->location->map) return;
+    const std::string place = c->location->map->getName();
+    const std::string source = "Conversation in " + place;
+    zu4_desktop_journal_observe(text, source, "", place, "conversation", "");
+    if (zu4_grimoire_observe_vendor_text(text, place, activeSaveDirectory())) {
+#ifdef ZU4_MACOS
+        zu4_macos_ui_notify_changed();
+#endif
+    }
 }
 
 void zu4_desktop_log_message(const char *text) {
@@ -544,7 +557,8 @@ void zu4_desktop_conv_append_turn(bool isPlayer,
 }
 
 void zu4_desktop_conv_mark_asked(const std::string &keyword) {
-    std::string key = canonicalU4Key(keyword);
+    std::string lower = toLowerCopy(keyword);
+    std::string key = (lower == "health") ? std::string("health") : canonicalU4Key(keyword);
     if (!key.empty()) {
         g_convAskedKeys.insert(key);
     }
@@ -659,6 +673,9 @@ void zu4_desktop_conv_end(void) {
     g_activeTopics.clear();
     g_activeSpeaker.clear();
     notifyHostChanged();
+#ifdef ZU4_MACOS
+    zu4_macos_ui_notify_changed();
+#endif
 }
 
 void zu4_desktop_journal_set_conversation(Person *talker,
@@ -701,8 +718,9 @@ void zu4_desktop_journal_set_conversation(Person *talker,
         for (const std::string &rawKw : validKeywords) {
             std::string kwLower = toLowerCopy(rawKw);
             if (isBaseStandardKeyword(kwLower)) continue;
-            // Don't promote "health" itself as contextual, only distinct words like "healing"
-            if (kwLower == "health" && w == "health") continue;
+            // Don't promote "health" or "healed" as contextual; only distinct "healer" / "healing"
+            if (kwLower == "health") continue;
+            if (kwLower == "heal" && w != "healer" && w != "healing" && w != "healers") continue;
             if (keywordMatchesSpokenWord(kwLower, w)) {
                 std::string canon = canonicalU4Key(kwLower);
                 if (seenCanonicalKeys.insert(canon).second) {
@@ -744,7 +762,9 @@ void zu4_desktop_journal_set_conversation(Person *talker,
         }
         bool isStandard = (kwLower == "name" || kwLower == "job" ||
                            kwLower == "heal" || kwLower == "health" || kwLower == "look");
-        std::string canon = canonicalU4Key(kwLower);
+        std::string canon = (kwLower == "health" || kwLower == "heal")
+                                ? std::string("health")
+                                : canonicalU4Key(kwLower);
         bool asked = g_convAskedKeys.count(canon) > 0;
         if (!isStandard) {
             if (g_globalTopicHints && seenCanonicalKeys.insert(canon).second) {
@@ -753,8 +773,9 @@ void zu4_desktop_journal_set_conversation(Person *talker,
         } else {
             // Standard defaults (Name, Job, Health)
             std::string submitKw = (kwLower == "heal") ? "health" : kwLower;
+            std::string title = (submitKw == "health") ? "Health" : ch.title;
             if (seenCanonicalKeys.insert(canon).second) {
-                standard.push_back({submitKw, ch.title, false, false, asked});
+                standard.push_back({submitKw, title, false, false, asked});
             }
         }
     }
@@ -1005,14 +1026,14 @@ void zu4_desktop_set_conscience_notes(int enabled) {
 }
 
 const char *zu4_desktop_input_buffer(void) {
-    if (!eventHandler) return "";
+    if (!eventHandler || EventHandler::getControllerDone()) return "";
     auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController());
     if (!rsc) return "";
     return rsc->getBuffer().c_str();
 }
 
 void zu4_desktop_set_input_buffer(const char *text) {
-    if (!eventHandler) return;
+    if (!eventHandler || EventHandler::getControllerDone()) return;
     auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController());
     if (!rsc) return;
     rsc->setBuffer(text ? text : "");
@@ -1020,8 +1041,11 @@ void zu4_desktop_set_input_buffer(const char *text) {
 
 void zu4_desktop_submit_topic(const char *keyword) {
     if (!keyword) return;
+    if (EventHandler::getControllerDone()) return;
     if (eventHandler) {
         if (auto *rsc = dynamic_cast<ReadStringController *>(eventHandler->getController())) {
+            SDL_FlushEvent(SDL_KEYDOWN);
+            SDL_FlushEvent(SDL_KEYUP);
             rsc->submitBuffer(keyword);
             return;
         }

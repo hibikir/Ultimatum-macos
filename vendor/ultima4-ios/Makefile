@@ -73,6 +73,7 @@ CXXSRCS := \
 	src/conversation.cpp \
 	src/creature.cpp \
 	src/death.cpp \
+	src/dialogue_patches.cpp \
 	src/dialogueloader.cpp \
 	src/dialogueloader_hw.cpp \
 	src/dialogueloader_lb.cpp \

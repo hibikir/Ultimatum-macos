@@ -10,6 +10,7 @@
 #include "city.h"
 #include "combat.h"
 #include "conversation.h"
+#include "dialogue_patches.h"
 #include "dialogueloader.h"
 #include "dungeon.h"
 #include "error.h"
@@ -179,6 +180,8 @@ bool CityMapLoader::load(Map *map) {
 
         if (!dialogues[i])
             break;
+
+        zu4_apply_city_dialogue_patches(city->name, dialogues[i]);
 
         /*
          * Match up dialogues with their respective people

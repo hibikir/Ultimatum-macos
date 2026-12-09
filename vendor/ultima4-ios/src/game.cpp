@@ -4666,7 +4666,7 @@ void gameObserveVendorDialogue(const std::string &text) {
     webJournalDialogue(text,nullptr);
 #elif defined(ZU4_MACOS)
     if (!text.empty()) {
-        zu4_desktop_journal_dialogue(text, nullptr);
+        zu4_desktop_journal_vendor_dialogue(text);
         zu4_desktop_conv_append_turn(false, text, "", true);
     }
 #else
@@ -6383,6 +6383,10 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
 #ifdef ZU4_MACOS
     std::string desktopTranscript;
     std::string desktopTopic = "Introduction";
+    // Capture speaker name up front: recruiting a companion removes & deletes
+    // `talker` from the city map before the closing reply is logged.
+    std::string desktopSpeaker = talker ? talker->getName() : "";
+    if (desktopSpeaker == "(unnamed person)") desktopSpeaker.clear();
     zu4_desktop_conv_begin(talker);
 #endif
     while (conv.state != Conversation::DONE) {
@@ -6420,7 +6424,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
             webTranscript.clear();
 #elif defined(ZU4_MACOS)
             if (!desktopTranscript.empty()) {
-                zu4_desktop_journal_dialogue(desktopTranscript, talker, desktopTopic);
+                zu4_desktop_journal_dialogue(desktopTranscript, nullptr, desktopTopic, desktopSpeaker);
                 zu4_desktop_conv_append_turn(false, desktopTranscript);
                 desktopTranscript.clear();
             }
@@ -6437,7 +6441,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
         /* otherwise, clear current reply and proceed based on conversation state */
 #ifdef ZU4_MACOS
         if (!desktopTranscript.empty()) {
-            zu4_desktop_journal_dialogue(desktopTranscript, talker, desktopTopic);
+            zu4_desktop_journal_dialogue(desktopTranscript, nullptr, desktopTopic, desktopSpeaker);
             zu4_desktop_conv_append_turn(false, desktopTranscript);
             desktopTranscript.clear();
         }
@@ -6670,7 +6674,7 @@ void talkRunConversation(Conversation &conv, Person *talker, bool showPrompt) {
             if (ch >= 32 || ch == '\n') mobileTranscript += ch;
 #endif
 #ifdef ZU4_MACOS
-        zu4_desktop_journal_dialogue(conv.reply.front(), talker, desktopTopic);
+        zu4_desktop_journal_dialogue(conv.reply.front(), nullptr, desktopTopic, desktopSpeaker);
 #endif
     }
 #ifdef ZU4_MACOS

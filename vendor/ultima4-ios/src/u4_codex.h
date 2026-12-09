@@ -16,6 +16,13 @@ void zu4_grimoire_reset(const std::string &saveDirectory);
 void zu4_grimoire_record_success(int spellIndex, const std::string &saveDirectory);
 void zu4_grimoire_record_failure(int spellIndex, uint8_t reagentMask, const std::string &saveDirectory);
 void zu4_grimoire_record_cast(int spellIndex, const std::string &saveDirectory);
+bool zu4_grimoire_observe_vendor_text(const std::string &text,
+                                      const std::string &place,
+                                      const std::string &saveDirectory);
+bool zu4_grimoire_record_harvest(int reagentIndex,
+                                 int x,
+                                 int y,
+                                 const std::string &saveDirectory);
 bool zu4_codex_record_karma_action(int karmaAction,
                                    const std::string &saveDirectory,
                                    std::string &outLogText,
@@ -125,8 +132,40 @@ const char *zu4_grimoire_spell_hint(int spellIndex);
 const char *zu4_grimoire_spell_exertion(int spellIndex);
 const char *zu4_grimoire_spell_exertion_note(int spellIndex);
 const char *zu4_grimoire_spell_school(int spellIndex);
+typedef struct Zu4ReagentShop {
+    const char *place;
+    const char *vendor;
+    int price; /* 0 = seen on shelf (price not yet asked), >0 = exact gold price quoted */
+} Zu4ReagentShop;
+
+typedef struct Zu4ReagentHarvest {
+    int x;
+    int y;
+    const char *label;
+} Zu4ReagentHarvest;
+
+/* Category codes for Zu4TradeItem:
+ * 0 = Weapon, 1 = Armour, 2 = Guild Gear, 3 = Provisions (Food),
+ * 4 = Inn (Lodging), 5 = Stables (Horses), 6 = Healer */
+typedef struct Zu4TradeItem {
+    int category;
+    const char *item;
+    const char *place;
+    const char *shop;
+    int price; /* 0 = seen on shelf/offered, >0 = quoted gp */
+} Zu4TradeItem;
+
 const char *zu4_grimoire_reagent_essence(int reagentIndex);
 const char *zu4_grimoire_reagent_lore(int reagentIndex);
+int zu4_grimoire_reagent_shop_count(int reagentIndex);
+int zu4_grimoire_reagent_shop_at(int reagentIndex, int idx, Zu4ReagentShop *out);
+int zu4_grimoire_reagent_harvest_count(int reagentIndex);
+int zu4_grimoire_reagent_harvest_at(int reagentIndex, int idx, Zu4ReagentHarvest *out);
+const char *zu4_grimoire_reagent_note(int reagentIndex);
+void zu4_grimoire_set_reagent_note(int reagentIndex, const char *note);
+
+int zu4_codex_trade_count(void);
+int zu4_codex_trade_at(int idx, Zu4TradeItem *out);
 
 #ifdef __cplusplus
 }

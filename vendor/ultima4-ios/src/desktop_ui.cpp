@@ -4,6 +4,7 @@
  * detection, and live game-state snapshots for native desktop UI hosts.
  */
 
+#include "desktop_journal.h"
 #include "desktop_ui.h"
 
 #include <SDL.h>
@@ -295,7 +296,7 @@ int detectUiMode(std::string *promptHintOut) {
         return ZU4_UI_MODE_PROMPT_PLAYER;
     }
     if (dynamic_cast<ReadStringController *>(ctrl) || dynamic_cast<ReadIntController *>(ctrl)) {
-        if (promptHintOut) *promptHintOut = "Type your response and press Enter (or click a known topic in the Journal)";
+        if (promptHintOut) *promptHintOut = "Type a topic and press Enter, or choose one in the Talk panel";
         return ZU4_UI_MODE_PROMPT_TEXT;
     }
     if (ctrl->isCombatController()) {
@@ -337,6 +338,26 @@ bool resolveViewportTile(int gx, int gy, int *outDx, int *outDy, Coords *outCoor
     if (outDy) *outDy = dy;
     if (outCoords) *outCoords = target;
     return true;
+}
+
+static std::string creatureHoverLabel(const Creature *cr, bool inCombat) {
+    std::string name = cr->getName();
+    if (name.empty()) name = "Creature";
+
+    if (cr->isForceOfNature() || !cr->isAttackable()) {
+        return name + " (Force of Nature)";
+    }
+
+    std::string tag = cr->isGood() ? "Non-Evil" : "Evil";
+    if (cr->isUndead()) {
+        tag += " · Undead";
+    }
+    if (inCombat && cr->getState() == MSTAT_FLEEING) {
+        tag += " · Fleeing";
+    } else if (inCombat && cr->isAsleep()) {
+        tag += " · Asleep";
+    }
+    return name + " (" + tag + ")";
 }
 
 void describeGameplayHover(int gx, int gy, std::string &textOut, int &clickableOut) {
@@ -401,15 +422,25 @@ void describeGameplayHover(int gx, int gy, std::string &textOut, int &clickableO
 
     if (Object *obj = map->objectAt(target)) {
         if (Creature *cr = dynamic_cast<Creature *>(obj)) {
-            std::string name = cr->getName();
-            if (name.empty()) name = "Creature";
-            if (cr->getType() == Object::PERSON) {
+            if (cr->camouflages() && !cr->isVisible()) {
+                // Keep disguised Mimics hidden until they reveal themselves
+            } else if (cr->getType() == Object::PERSON) {
+                std::string name = cr->getName();
+                if (name.empty()) name = "Townsperson";
                 textOut = adjacent ? (name + " — Click to Talk (T)") : (name + " — Click to walk closer");
+                clickableOut = 1;
+                return;
             } else {
-                textOut = adjacent ? (name + " (Hostile) — Click to Attack (A)") : (name + " (Hostile)");
+                std::string label = creatureHoverLabel(cr, false);
+                if (!cr->isAttackable() || cr->isForceOfNature()) {
+                    textOut = label;
+                    clickableOut = 0;
+                } else {
+                    textOut = adjacent ? (label + " — Click to Attack (A)") : label;
+                    clickableOut = 1;
+                }
+                return;
             }
-            clickableOut = 1;
-            return;
         }
     }
 
@@ -468,9 +499,19 @@ void describeCombatHover(CombatController *combat, int gx, int gy, std::string &
     if (Object *obj = map->objectAt(target)) {
         if (Creature *cr = dynamic_cast<Creature *>(obj)) {
             if (cr->getType() == Object::CREATURE) {
-                textOut = cr->getName() + " — Click to Attack (A)";
-                clickableOut = 1;
-                return;
+                if (cr->camouflages() && !cr->isVisible()) {
+                    // Fall through to tile hover while disguised
+                } else {
+                    std::string label = creatureHoverLabel(cr, true);
+                    if (!cr->isAttackable() || cr->isForceOfNature()) {
+                        textOut = label;
+                        clickableOut = 0;
+                    } else {
+                        textOut = label + " — Click to Attack (A)";
+                        clickableOut = 1;
+                    }
+                    return;
+                }
             } else if (PartyMember *pm = dynamic_cast<PartyMember *>(cr)) {
                 textOut = pm->getName() + " (" + std::to_string(pm->getHp()) + "/" + std::to_string(pm->getMaxHp()) + " HP)";
                 clickableOut = 0;
@@ -928,7 +969,7 @@ int zu4_desktop_should_crop_world(void) {
                       vm == VIEW_GEM || vm == VIEW_RUNE || vm == VIEW_DEAD);
     if (!worldView) return 0;
 
-    if (c->stats && c->stats->getView() != STATS_PARTY_OVERVIEW) {
+    if (c->stats && c->stats->getView() != STATS_PARTY_OVERVIEW && !zu4_desktop_conv_active()) {
         return 0;
     }
     return 1;
@@ -937,45 +978,59 @@ int zu4_desktop_should_crop_world(void) {
 static bool g_worldMapCached = false;
 static uint8_t g_worldMapRgba[256 * 256 * 4];
 
+static bool isWaterTileName(const std::string &name) {
+    return name == "sea" || name == "water" || name == "shallows";
+}
+
+static uint8_t clampByte(int v) {
+    return (uint8_t)(v < 0 ? 0 : (v > 255 ? 255 : v));
+}
+
 static void clothColorForTile(const std::string &name, int x, int y,
                               uint8_t &r, uint8_t &g, uint8_t &b) {
-    // Keep hidden Cove (136, 90) and hidden shrines disguised as normal terrain
-    // on the cloth-map overview so secrets stay unspoiled.
+    // Vibrant blue-sea cloth-map palette (royal cobalt ocean, fresh sage meadows,
+    // olive-umber woods, warm ochre hills, and terracotta mountains).
     if (name == "shrine" || (x == 136 && y == 90)) {
-        r = 104; g = 132; b = 74;
+        r = 142; g = 180; b = 100;
         return;
     }
     if (name == "sea") {
-        r = 25; g = 45; b = 72;
+        r = 46; g = 86; b = 146;
     } else if (name == "water") {
-        r = 35; g = 64; b = 98;
+        r = 58; g = 104; b = 164;
     } else if (name == "shallows") {
-        r = 52; g = 96; b = 130;
+        r = 82; g = 132; b = 186;
     } else if (name == "swamp") {
-        r = 76; g = 96; b = 72;
+        r = 98; g = 132; b = 94;
     } else if (name == "grass") {
-        r = 108; g = 138; b = 76;
+        r = 144; g = 182; b = 102;
     } else if (name == "brush") {
-        r = 86; g = 114; b = 62;
+        r = 124; g = 152; b = 78;
     } else if (name == "forest") {
-        r = 54; g = 86; b = 46;
+        r = 114; g = 106; b = 56;
     } else if (name == "hills") {
-        r = 142; g = 124; b = 82;
+        r = 204; g = 176; b = 112;
     } else if (name == "mountains") {
-        r = 106; g = 99; b = 90;
+        r = 184; g = 118; b = 72;
     } else if (name == "lava_field" || name == "fire_field") {
-        r = 172; g = 58; b = 38;
+        r = 204; g = 74; b = 46;
     } else if (name == "bridge" || name == "bridge_pieces") {
-        r = 158; g = 126; b = 84;
+        r = 186; g = 146; b = 92;
     } else if (name == "dungeon") {
-        r = 66; g = 46; b = 38;
+        r = 86; g = 52; b = 40;
     } else if (name == "city" || name == "town" || name == "castle" ||
                name == "lcb_west" || name == "lcb_entrance" || name == "lcb_east" ||
                name == "ruins") {
-        r = 216; g = 186; b = 112;
+        r = 236; g = 212; b = 146;
     } else {
-        r = 104; g = 132; b = 74;
+        r = 142; g = 180; b = 100;
     }
+
+    // Subtle woven-linen cloth texture
+    int weave = (((x + y) & 1) ? 3 : -3) + (((x & 3) == 0 || (y & 3) == 0) ? -2 : 1);
+    r = clampByte((int)r + weave);
+    g = clampByte((int)g + weave);
+    b = clampByte((int)b + weave);
 }
 
 int zu4_desktop_world_map_rgba(uint8_t *rgbaOut, int maxBytes) {
@@ -985,19 +1040,54 @@ int zu4_desktop_world_map_rgba(uint8_t *rgbaOut, int maxBytes) {
     if (!g_worldMapCached) {
         Map *world = mapMgr->get(MAP_WORLD);
         if (!world || world->width != 256 || world->height != 256) return 0;
+
+        static uint8_t isWater[256 * 256];
+        static uint8_t isMountain[256 * 256];
         for (int y = 0; y < 256; ++y) {
             for (int x = 0; x < 256; ++x) {
                 Coords pos = { x, y, 0 };
                 MapTile *mt = world->tileAt(pos, WITHOUT_OBJECTS);
                 const Tile *tile = mt ? mt->getTileType() : NULL;
                 std::string name = tile ? tile->getName() : "sea";
-                uint8_t r = 25, g = 45, b = 72;
+                isWater[y * 256 + x] = isWaterTileName(name) ? 1 : 0;
+                isMountain[y * 256 + x] = (name == "mountains") ? 1 : 0;
+                uint8_t r = 46, g = 86, b = 146;
                 clothColorForTile(name, x, y, r, g, b);
                 size_t idx = (size_t)(y * 256 + x) * 4;
                 g_worldMapRgba[idx + 0] = r;
                 g_worldMapRgba[idx + 1] = g;
                 g_worldMapRgba[idx + 2] = b;
                 g_worldMapRgba[idx + 3] = 255;
+            }
+        }
+
+        // Subtle cartographic coastline ink & mountain ridge relief
+        for (int y = 0; y < 256; ++y) {
+            for (int x = 0; x < 256; ++x) {
+                size_t posIdx = (size_t)(y * 256 + x);
+                size_t idx = posIdx * 4;
+                if (!isWater[posIdx]) {
+                    int n = ((y - 1) & 255) * 256 + x;
+                    int s = ((y + 1) & 255) * 256 + x;
+                    int w = y * 256 + ((x - 1) & 255);
+                    int e = y * 256 + ((x + 1) & 255);
+                    if (isWater[n] || isWater[s] || isWater[w] || isWater[e]) {
+                        // Blend toward warm sepia shoreline ink without hiding thin islands
+                        g_worldMapRgba[idx + 0] = (uint8_t)(((int)g_worldMapRgba[idx + 0] * 6 + 52 * 4) / 10);
+                        g_worldMapRgba[idx + 1] = (uint8_t)(((int)g_worldMapRgba[idx + 1] * 6 + 40 * 4) / 10);
+                        g_worldMapRgba[idx + 2] = (uint8_t)(((int)g_worldMapRgba[idx + 2] * 6 + 26 * 4) / 10);
+                    } else if (isMountain[posIdx]) {
+                        // Gentle northwest highlight / southeast shadow on mountain ranges
+                        bool nwClear = !isMountain[n] || !isMountain[w];
+                        bool seClear = !isMountain[s] || !isMountain[e];
+                        int delta = (nwClear && !seClear) ? 20 : ((seClear && !nwClear) ? -24 : 0);
+                        if (delta != 0) {
+                            g_worldMapRgba[idx + 0] = clampByte((int)g_worldMapRgba[idx + 0] + delta);
+                            g_worldMapRgba[idx + 1] = clampByte((int)g_worldMapRgba[idx + 1] + delta);
+                            g_worldMapRgba[idx + 2] = clampByte((int)g_worldMapRgba[idx + 2] + delta);
+                        }
+                    }
+                }
             }
         }
         g_worldMapCached = true;

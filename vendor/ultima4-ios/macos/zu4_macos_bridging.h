@@ -8,6 +8,9 @@
 void zu4_macos_return_focus_to_game(void);
 void zu4_macos_toggle_sidebar(void);
 void zu4_macos_toggle_atlas(void);
+void zu4_macos_open_tome(void);
+void zu4_macos_toggle_tome(void);
+void zu4_macos_open_spellbook(void);
 void zu4_macos_toggle_spellbook(void);
 int zu4_macos_is_classic_layout(void);
 void zu4_macos_toggle_classic_layout(void);

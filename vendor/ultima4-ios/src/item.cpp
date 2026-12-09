@@ -13,6 +13,10 @@
 #include "portal.h"
 #include "random.h"
 #include "screen.h"
+#ifdef ZU4_MACOS
+#include "macos_host.h"
+#include "u4_codex.h"
+#endif
 
 DestroyAllCreaturesCallback destroyAllCreaturesCallback;
 
@@ -454,6 +458,13 @@ void putReagentInInventory(int reag) {
     c->party->adjustKarma(KA_FOUND_ITEM);
     c->saveGame->reagents[reag] += zu4_random(8) + 2;
     c->saveGame->lastreagent = c->saveGame->moves & 0xF0;
+
+#ifdef ZU4_MACOS
+    if (c && c->location &&
+        zu4_grimoire_record_harvest(reag, c->location->coords.x, c->location->coords.y, "")) {
+        zu4_macos_ui_notify_changed();
+    }
+#endif
 
     if (c->saveGame->reagents[reag] > 99) {
         c->saveGame->reagents[reag] = 99;

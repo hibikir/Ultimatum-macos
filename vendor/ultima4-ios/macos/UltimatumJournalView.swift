@@ -59,9 +59,7 @@ struct ConvTurnItem: Identifiable, Equatable {
 
 enum JournalTab: String, CaseIterable, Identifiable {
     case live = "Live"
-    case quests = "Quests"
-    case journal = "Journal"
-    case notes = "Notes"
+    case overview = "Overview"
     case party = "Party"
 
     var id: String { rawValue }
@@ -488,7 +486,6 @@ final class UltimatumJournalModel: ObservableObject {
     }
 
     func beginNewStandaloneNote() {
-        selectedTab = .notes
         editingNote = NoteEditorState(
             passageIndex: -1,
             existingNoteId: 0,
@@ -522,7 +519,7 @@ final class UltimatumJournalModel: ObservableObject {
         )
     }
 
-    func commitNoteEdit() {
+    func commitNoteEdit(returnFocusToGame: Bool = true) {
         guard let state = editingNote else { return }
         let trimmed = state.draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.isEmpty {
@@ -536,7 +533,9 @@ final class UltimatumJournalModel: ObservableObject {
         }
         editingNote = nil
         refresh()
-        zu4_macos_return_focus_to_game()
+        if returnFocusToGame {
+            zu4_macos_return_focus_to_game()
+        }
     }
 
     func deleteNote(id: UInt64) {
@@ -547,7 +546,10 @@ final class UltimatumJournalModel: ObservableObject {
         refresh()
     }
 
+    private var isSubmittingTopic = false
+
     func updateInputBuffer(_ text: String) {
+        if isSubmittingTopic { return }
         activeInputText = text
         text.withCString { cStr in
             zu4_desktop_set_input_buffer(cStr)
@@ -555,11 +557,13 @@ final class UltimatumJournalModel: ObservableObject {
     }
 
     func submitTopic(_ keyword: String) {
+        isSubmittingTopic = true
+        defer { isSubmittingTopic = false }
         activeInputText = ""
-        zu4_macos_return_focus_to_game()
         keyword.withCString { cStr in
             zu4_desktop_submit_topic(cStr)
         }
+        zu4_macos_return_focus_to_game()
     }
 
     func submitChoice(_ keyStr: String) {
@@ -570,11 +574,41 @@ final class UltimatumJournalModel: ObservableObject {
     }
 }
 
+private enum ConsoleStatusMode: String, CaseIterable, Identifiable {
+    case roster = "ROSTER"
+    case gear   = "GEAR"
+    case bag    = "BAG"
+
+    var id: String { rawValue }
+}
+
+private struct ConsoleTextLink: View {
+    let text: String
+    let color: Color
+    var hoverColor: Color? = nil
+    var font: Font = ScreenTheme.mono(12, weight: .medium)
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            Text(text)
+                .font(font)
+                .foregroundStyle(hovered ? (hoverColor ?? ScreenTheme.inkPrimary) : color)
+                .underline(hovered, color: (hoverColor ?? color).opacity(0.65))
+                .lineLimit(1)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
+    }
+}
+
 struct UltimatumJournalSidebarView: View {
     @ObservedObject var model: UltimatumJournalModel
     @ObservedObject var uiModel: UltimatumUiStateModel = .shared
-    @FocusState private var searchFocused: Bool
     @FocusState private var convInputFocused: Bool
+    @State private var statusMode: ConsoleStatusMode = .roster
 
     private var liveInputBinding: Binding<String> {
         Binding(
@@ -585,649 +619,675 @@ struct UltimatumJournalSidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider()
+            monitorHeaderBar
+            Rectangle().fill(ScreenTheme.ruleStrong).frame(height: 1)
 
-            if model.convActive && model.selectedTab != .live && model.editingNote == nil {
-                activeConversationReturnBanner
-                Divider()
+            if uiModel.hasGame {
+                partyConsoleBlock
+                Rectangle().fill(ScreenTheme.ruleStrong).frame(height: 1)
             }
 
-            if let editor = model.editingNote {
-                noteEditorPane(editor)
+            if model.convActive {
+                activeConversationConsole
             } else {
-                controlsBar
-                Divider()
-                contentArea
+                liveLogConsole
             }
-
-            Divider()
-            footerBar
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .onChange(of: model.focusSearchTrigger) { _, _ in
-            model.editingNote = nil
-            if model.selectedTab != .journal && model.selectedTab != .notes {
-                model.selectedTab = .journal
-            }
-            searchFocused = true
-        }
+        .background(ScreenTheme.bg)
     }
 
-    private var headerBar: some View {
+    // MARK: - Top Monitor Header (Location + Detached Feelie Links)
+
+    private var monitorHeaderBar: some View {
         HStack(spacing: 8) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Ultima IV · Britannia")
-                    .font(.headline)
-                Text(model.locationSummary.isEmpty ? "Title Screen" : model.locationSummary)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-            }
-            Spacer()
+            Text((model.locationSummary.isEmpty ? "ULTIMA IV" : model.locationSummary).uppercased())
+                .font(ScreenTheme.mono(10.5, weight: .semibold))
+                .foregroundStyle(ScreenTheme.amber)
+                .lineLimit(1)
+                .truncationMode(.tail)
 
-            Button {
-                zu4_macos_toggle_atlas()
-            } label: {
-                Image(systemName: "map")
-            }
-            .buttonStyle(.borderless)
-            .help("Atlas of Britannia & Moongates (⌘M)")
+            Spacer(minLength: 6)
 
-            Button {
-                zu4_macos_toggle_spellbook()
-            } label: {
-                Image(systemName: "book.pages")
+            HStack(spacing: 7) {
+                ConsoleTextLink(
+                    text: "Atlas",
+                    color: ScreenTheme.inkMuted,
+                    hoverColor: ScreenTheme.amber,
+                    font: ScreenTheme.mono(10.5, weight: .medium)
+                ) {
+                    zu4_macos_toggle_atlas()
+                }
+                .help("Open Cloth Atlas & Moongates (⌘M)")
+
+                Text("·").font(ScreenTheme.mono(10)).foregroundStyle(ScreenTheme.inkFaint)
+
+                ConsoleTextLink(
+                    text: "Tome",
+                    color: ScreenTheme.inkMuted,
+                    hoverColor: ScreenTheme.amber,
+                    font: ScreenTheme.mono(10.5, weight: .medium)
+                ) {
+                    zu4_macos_toggle_tome()
+                }
+                .help("Open History of Britannia, Gazetteer & Chronicle (⌘K)")
+
+                Text("·").font(ScreenTheme.mono(10)).foregroundStyle(ScreenTheme.inkFaint)
+
+                ConsoleTextLink(
+                    text: "Grimoire",
+                    color: ScreenTheme.inkMuted,
+                    hoverColor: ScreenTheme.amber,
+                    font: ScreenTheme.mono(10.5, weight: .medium)
+                ) {
+                    zu4_macos_toggle_spellbook()
+                }
+                .help("Open Book of Mystic Wisdom & Herbarium (⌘B)")
             }
-            .buttonStyle(.borderless)
-            .help("Book of Mystic Wisdom / Spellbook (⌘B)")
+
+            Text("|").font(ScreenTheme.mono(10)).foregroundStyle(ScreenTheme.inkFaint)
 
             Button {
                 zu4_macos_toggle_classic_layout()
             } label: {
                 Image(systemName: model.classicLayout ? "rectangle.split.2x1.fill" : "square.dashed")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ScreenTheme.inkMuted)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.plain)
             .help(model.classicLayout
-                  ? "Classic 320×200 Layout — click or press ⌘L for Focused 176×176 World"
-                  : "Focused 176×176 World — click or press ⌘L for Classic 320×200 Layout")
-
-            Button {
-                model.beginNewStandaloneNote()
-            } label: {
-                Label("Note", systemImage: "square.and.pencil")
-                    .labelStyle(.iconOnly)
-            }
-            .buttonStyle(.borderless)
-            .help("New Journal Note (⌘N)")
-            .disabled(!model.writable)
+                  ? "Classic 320×200 Layout — click or press ⌘L for Focused World"
+                  : "Focused 176×176 World — click or press ⌘L for Classic Layout")
 
             Button {
                 zu4_macos_toggle_sidebar()
             } label: {
                 Image(systemName: "sidebar.right")
+                    .font(.system(size: 11))
+                    .foregroundStyle(ScreenTheme.inkMuted)
+                    .frame(width: 18, height: 18)
+                    .contentShape(Rectangle())
             }
-            .buttonStyle(.borderless)
-            .help("Toggle Side Panel (⌘J)")
+            .buttonStyle(.plain)
+            .help("Toggle Side Console (⌘J)")
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
+        .padding(.vertical, 6)
+        .background(ScreenTheme.bg)
     }
 
-    private var activeConversationReturnBanner: some View {
-        Button {
-            model.selectedTab = .live
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .foregroundStyle(.tint)
-                    .font(.caption)
-                Text(model.activeSpeaker.isEmpty ? "Conversation in progress" : "Speaking with \(model.activeSpeaker)")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text("Return to Live")
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.tint)
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tint)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color.accentColor.opacity(0.10))
-        }
-        .buttonStyle(.plain)
-    }
+    // MARK: - Playable Party & World Status Block (Tabular Monospace, Zero Cards)
 
-    private var controlsBar: some View {
-        VStack(spacing: 8) {
-            Picker("Section", selection: $model.selectedTab) {
-                ForEach(JournalTab.allCases) { tab in
-                    Text(tabLabel(tab)).tag(tab)
+    private var partyConsoleBlock: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            // World telemetry + inline Ztats mode switcher
+            HStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    Text("GP \(uiModel.gold)")
+                        .foregroundStyle(ScreenTheme.amber)
+                    Text("FD \(uiModel.food)")
+                        .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.85))
+                    if uiModel.inShip {
+                        Text("HULL \(uiModel.shipHull)")
+                            .foregroundStyle(ScreenTheme.cyan)
+                    }
+                    if !uiModel.windDirName.isEmpty {
+                        Text(uiModel.windDirName.uppercased())
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                    }
                 }
-            }
-            .pickerStyle(.segmented)
-            .labelsHidden()
+                .font(ScreenTheme.mono(10.5, weight: .medium))
+                .lineLimit(1)
 
-            if model.selectedTab == .journal || model.selectedTab == .notes {
-                HStack(spacing: 6) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .font(.caption)
-                    TextField("Search passages, places, notes…", text: $model.searchText)
-                        .textFieldStyle(.plain)
-                        .font(.callout)
-                        .focused($searchFocused)
-                        .onExitCommand {
-                            searchFocused = false
-                            zu4_macos_return_focus_to_game()
-                        }
-                    if !model.searchText.isEmpty {
+                Spacer(minLength: 4)
+
+                HStack(spacing: 8) {
+                    ForEach(ConsoleStatusMode.allCases) { m in
+                        let active = (statusMode == m)
                         Button {
-                            model.searchText = ""
+                            statusMode = m
                         } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
+                            Text(m.rawValue)
+                                .font(ScreenTheme.mono(10, weight: active ? .bold : .regular))
+                                .foregroundStyle(active ? ScreenTheme.amber : ScreenTheme.inkMuted)
+                                .underline(active, color: ScreenTheme.amber.opacity(0.75))
+                                .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.horizontal, 8)
-                .padding(.vertical, 5)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
             }
 
-            if model.selectedTab == .journal {
-                HStack(spacing: 6) {
-                    Picker("Filter", selection: $model.passageFilter) {
-                        ForEach(PassageFilter.allCases) { f in
-                            Text(f.rawValue).tag(f)
-                        }
-                    }
-                    .pickerStyle(.segmented)
-                    .controlSize(.small)
-                    .labelsHidden()
-
-                    if !model.availablePlaces.isEmpty {
-                        Picker("Place", selection: $model.selectedPlace) {
-                            Text("All").tag("")
-                            ForEach(model.availablePlaces, id: \.self) { place in
-                                Text(place).tag(place)
-                            }
-                        }
-                        .controlSize(.small)
-                        .labelsHidden()
-                        .frame(maxWidth: 98)
-                    }
-
-                    Button {
-                        model.groupByPerson.toggle()
-                    } label: {
-                        Image(systemName: model.groupByPerson ? "person.2.fill" : "clock")
-                            .font(.caption)
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .help(model.groupByPerson ? "Grouped by Person (click for Timeline)" : "Timeline view (click to Group by Person)")
-                }
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-    }
-
-    @ViewBuilder
-    private var contentArea: some View {
-        switch model.selectedTab {
-        case .live:
-            liveTabView
-
-        case .quests:
-            UltimatumCodexView(model: model)
-
-        case .journal:
-            if model.filteredPassages.isEmpty {
-                emptyState(
-                    icon: "book.closed",
-                    title: model.passages.isEmpty ? "No Journal Entries Yet" : "No Matching Entries",
-                    subtitle: model.passages.isEmpty
-                        ? "Talk to townsfolk, visit shrines, or speak with vendors — quest clues and dialogue are recorded here automatically."
-                        : (model.passageFilter == .clues
-                           ? "No quest clues match this filter yet. Switch to All to browse general dialogue."
-                           : "Try clearing your search or place filter.")
-                )
-            } else if model.groupByPerson {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.groupedPassagesByPerson) { group in
-                            personGroupCard(group)
-                        }
-                    }
-                    .padding(10)
-                }
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.filteredPassages) { item in
-                            passageCard(item)
-                        }
-                    }
-                    .padding(10)
-                }
-            }
-
-        case .notes:
-            if model.filteredNotes.isEmpty {
-                emptyState(
-                    icon: "note.text",
-                    title: model.notes.isEmpty ? "No Personal Notes" : "No Matching Notes",
-                    subtitle: model.notes.isEmpty
-                        ? "Press ⌘N or click the note button on any journal entry to keep track of clues and reminders."
-                        : "Try clearing your search filter."
-                )
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.filteredNotes) { item in
-                            noteCard(item)
-                        }
-                    }
-                    .padding(10)
-                }
-            }
-
-        case .party:
-            UltimatumPartyStateView(model: uiModel)
-        }
-    }
-
-    // MARK: - Live Tab (Compact Party HUD + Active Conversation or Live Log)
-
-    private var liveTabView: some View {
-        VStack(spacing: 0) {
-            if uiModel.hasGame {
-                compactPartyHudStrip
-                Divider()
-            }
-
-            if model.convActive {
-                activeConversationView
-            } else {
-                liveMessageLogView
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var compactPartyHudStrip: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                Label("\(uiModel.gold)g", systemImage: "dollarsign.circle.fill")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.yellow)
-                Label("\(uiModel.food)", systemImage: "fork.knife")
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                if uiModel.inShip {
-                    Label("Hull \(uiModel.shipHull)", systemImage: "ferry.fill")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.cyan)
-                }
-                Spacer(minLength: 4)
+            // Secondary quiet moon telemetry line
+            HStack(spacing: 6) {
                 Button {
                     zu4_macos_toggle_atlas()
                 } label: {
-                    HStack(spacing: 3) {
+                    HStack(spacing: 4) {
                         Text("\(liveMoonSymbol(uiModel.trammelPhase))\(liveMoonSymbol(uiModel.feluccaPhase))")
-                            .font(.caption)
-                        Text("\(moongateTownName(uiModel.trammelPhase))→\(moongateTownName(uiModel.feluccaPhase))")
-                            .font(.caption2.weight(.medium))
-                            .foregroundStyle(.cyan)
+                            .font(.system(size: 10.5))
+                        Text("\(moongateTownName(uiModel.trammelPhase)) → \(moongateTownName(uiModel.feluccaPhase))")
+                            .font(ScreenTheme.mono(10.5, weight: .regular))
+                            .foregroundStyle(ScreenTheme.cyan.opacity(0.9))
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 5)
-                    .padding(.vertical, 1)
-                    .background(Color.cyan.opacity(0.10))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
                 }
                 .buttonStyle(.plain)
-                .fixedSize()
-                .help("Open Moongate: \(moongateTownName(uiModel.trammelPhase)) → \(moongateTownName(uiModel.feluccaPhase)) · Click for Atlas (⌘M)")
-                if !uiModel.windDirName.isEmpty {
-                    Text(uiModel.windDirName)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize()
+                .help("Active Moongate · Click to open Cloth Atlas (⌘M)")
+
+                Spacer(minLength: 4)
+
+                if statusMode != .roster {
+                    ConsoleTextLink(
+                        text: "× close",
+                        color: ScreenTheme.inkMuted,
+                        hoverColor: ScreenTheme.amber,
+                        font: ScreenTheme.mono(10, weight: .regular)
+                    ) {
+                        statusMode = .roster
+                    }
                 }
             }
 
-            if !uiModel.members.isEmpty {
-                let cols = Array(repeating: GridItem(.flexible(), spacing: 5), count: min(uiModel.members.count, 2))
-                LazyVGrid(columns: cols, spacing: 4) {
-                    ForEach(uiModel.members) { m in
-                        Button {
-                            model.selectedTab = .party
-                        } label: {
-                            HStack(spacing: 4) {
-                                Text("\(m.id + 1).")
-                                    .font(.caption2.monospacedDigit())
-                                    .foregroundStyle(.secondary)
-                                Text(m.name)
-                                    .font(.caption.weight(m.active ? .bold : .medium))
-                                    .lineLimit(1)
-                                Spacer(minLength: 2)
-                                if m.statusChar != "G" {
-                                    Text(String(m.statusChar))
-                                        .font(.system(size: 9, weight: .bold, design: .monospaced))
-                                        .padding(.horizontal, 3)
-                                        .background(m.statusChar == "D" ? Color.red.opacity(0.28) : Color.orange.opacity(0.28))
-                                        .clipShape(RoundedRectangle(cornerRadius: 3))
-                                }
-                                Text("\(m.hp)")
-                                    .font(.caption.monospacedDigit().weight(.semibold))
-                                    .foregroundStyle(hpColor(m))
-                            }
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 3)
-                            .background(m.active ? Color.accentColor.opacity(0.14) : Color(nsColor: .controlBackgroundColor))
-                            .clipShape(RoundedRectangle(cornerRadius: 5))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
+            Rectangle().fill(ScreenTheme.rule).frame(height: 0.5)
+
+            switch statusMode {
+            case .roster:
+                rosterTableView
+            case .gear:
+                gearTableView
+            case .bag:
+                bagTableView
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .padding(.vertical, 7)
+        .background(ScreenTheme.bg)
     }
 
-    private func hpColor(_ m: PartyMemberSnapshot) -> Color {
-        if m.statusChar == "D" || m.hp <= 0 { return .red }
-        if m.hpMax > 0 && Double(m.hp) / Double(m.hpMax) < 0.35 { return .orange }
-        return .green
-    }
-
-    private var activeConversationView: some View {
-        VStack(spacing: 0) {
-            HStack(alignment: .center, spacing: 8) {
-                Image(systemName: "bubble.left.and.bubble.right.fill")
-                    .font(.caption)
-                    .foregroundStyle(.tint)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(model.activeSpeaker.isEmpty ? "Active Conversation" : model.activeSpeaker)
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                    if !model.convAppearance.isEmpty {
-                        Text(model.convAppearance)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer()
+    private var rosterTableView: some View {
+        VStack(alignment: .leading, spacing: 2.5) {
+            ForEach(uiModel.members) { m in
                 Button {
-                    model.selectedTab = .journal
+                    statusMode = .gear
                 } label: {
-                    Label("Journal", systemImage: "book")
-                        .font(.caption)
-                }
-                .buttonStyle(.bordered)
-                .controlSize(.mini)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(Color.accentColor.opacity(0.08))
+                    HStack(spacing: 0) {
+                        Text(m.active ? "▸" : " ")
+                            .font(ScreenTheme.mono(11, weight: .bold))
+                            .foregroundStyle(ScreenTheme.cyan)
+                            .frame(width: 11, alignment: .leading)
 
-            Divider()
+                        Text("\(m.id + 1)")
+                            .font(ScreenTheme.mono(11, weight: .regular))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                            .frame(width: 14, alignment: .leading)
 
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(model.convTurns) { turn in
-                            conversationBubble(turn)
-                                .id(turn.id)
-                        }
+                        Text(m.name)
+                            .font(ScreenTheme.mono(11.5, weight: m.active ? .bold : .medium))
+                            .foregroundStyle(m.active ? ScreenTheme.inkPrimary : ScreenTheme.inkPrimary.opacity(0.9))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+
+                        Text(m.className)
+                            .font(ScreenTheme.mono(10.5, weight: .regular))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                            .lineLimit(1)
+                            .frame(width: 68, alignment: .leading)
+
+                        Text("\(m.hp)/\(m.hpMax)")
+                            .font(ScreenTheme.mono(11, weight: .semibold))
+                            .foregroundStyle(hpColor(m))
+                            .frame(width: 60, alignment: .trailing)
+
+                        Text(m.mp > 0 ? "\(m.mp)MP" : "—")
+                            .font(ScreenTheme.mono(10.5, weight: .regular))
+                            .foregroundStyle(m.mp > 0 ? ScreenTheme.cyan : ScreenTheme.inkFaint)
+                            .frame(width: 40, alignment: .trailing)
+
+                        Text(String(m.statusChar))
+                            .font(ScreenTheme.mono(11, weight: m.statusChar == "G" ? .regular : .bold))
+                            .foregroundStyle(statusColor(m.statusChar))
+                            .frame(width: 18, alignment: .trailing)
                     }
-                    .padding(10)
+                    .padding(.vertical, 1)
+                    .background(m.active ? ScreenTheme.cyan.opacity(0.06) : Color.clear)
+                    .contentShape(Rectangle())
                 }
-                .onChange(of: model.convTurns.last?.id) { _, lastId in
-                    if let lastId {
-                        withAnimation(.easeOut(duration: 0.16)) {
-                            proxy.scrollTo(lastId, anchor: .bottom)
-                        }
-                    }
-                }
+                .buttonStyle(.plain)
             }
-
-            Divider()
-            conversationInputDeck
         }
     }
 
-    private func conversationBubble(_ turn: ConvTurnItem) -> some View {
-        HStack {
-            if turn.isPlayer { Spacer(minLength: 48) }
-            VStack(alignment: turn.isPlayer ? .trailing : .leading, spacing: 3) {
-                Text(turn.speaker)
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(turn.isPlayer ? Color.accentColor : Color.secondary)
-                Text(turn.text)
-                    .font(.callout)
-                    .textSelection(.enabled)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 7)
-                    .background(turn.isPlayer
-                                ? Color.accentColor.opacity(0.18)
-                                : Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 8)
-                            .stroke(turn.isPlayer
-                                    ? Color.accentColor.opacity(0.32)
-                                    : Color.secondary.opacity(0.16), lineWidth: 1)
-                    )
+    private var gearTableView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(uiModel.members) { m in
+                        VStack(alignment: .leading, spacing: 1.5) {
+                            HStack(spacing: 6) {
+                                Text("\(m.id + 1). \(m.name)")
+                                    .font(ScreenTheme.mono(11.5, weight: .semibold))
+                                    .foregroundStyle(ScreenTheme.inkPrimary)
+                                Text("Lv\(m.level) \(m.className)")
+                                    .font(ScreenTheme.mono(10.5))
+                                    .foregroundStyle(ScreenTheme.inkMuted)
+                                Spacer(minLength: 4)
+                                Text("S\(m.str) D\(m.dex) I\(m.intel) · XP \(m.xp)")
+                                    .font(ScreenTheme.mono(10))
+                                    .foregroundStyle(ScreenTheme.inkMuted)
+                            }
+                            HStack(spacing: 10) {
+                                Text("Wpn: \(m.weaponName)")
+                                    .font(ScreenTheme.mono(10.5))
+                                    .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.85))
+                                    .lineLimit(1)
+                                Text("Arm: \(m.armorName)")
+                                    .font(ScreenTheme.mono(10.5))
+                                    .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.85))
+                                    .lineLimit(1)
+                                Spacer(minLength: 0)
+                            }
+                            .padding(.leading, 14)
+                        }
+                    }
+                }
             }
-            if !turn.isPlayer { Spacer(minLength: 16) }
+            .frame(maxHeight: 155)
+
+            HStack(spacing: 12) {
+                ConsoleTextLink(text: "[R] Ready Weapon", color: ScreenTheme.amber, font: ScreenTheme.mono(10.5, weight: .medium)) {
+                    uiModel.triggerChar(Int8(UnicodeScalar("r").value))
+                }
+                ConsoleTextLink(text: "[W] Wear Armour", color: ScreenTheme.amber, font: ScreenTheme.mono(10.5, weight: .medium)) {
+                    uiModel.triggerChar(Int8(UnicodeScalar("w").value))
+                }
+                ConsoleTextLink(text: "[N] Order", color: ScreenTheme.inkMuted, hoverColor: ScreenTheme.amber, font: ScreenTheme.mono(10.5)) {
+                    uiModel.triggerChar(Int8(UnicodeScalar("n").value))
+                }
+                Spacer()
+            }
+        }
+    }
+
+    private var bagTableView: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("Torch \(uiModel.torches)")
+                Text("Gem \(uiModel.gems)")
+                Text("Key \(uiModel.keys)")
+                Text("Sextant \(uiModel.sextants)")
+                Spacer()
+            }
+            .font(ScreenTheme.mono(10.5, weight: .medium))
+            .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.88))
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 6) {
+                    let carriedReags = uiModel.reagents.filter { $0.count > 0 }
+                    if !carriedReags.isEmpty {
+                        Text("REAGENTS")
+                            .font(ScreenTheme.mono(9.5, weight: .semibold))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 2) {
+                            ForEach(carriedReags) { r in
+                                HStack {
+                                    Text(r.name)
+                                        .font(ScreenTheme.mono(10.5))
+                                        .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.85))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    Text("\(r.count)")
+                                        .font(ScreenTheme.mono(10.5, weight: .semibold))
+                                        .foregroundStyle(ScreenTheme.cyan)
+                                }
+                            }
+                        }
+                    }
+
+                    let carriedMix = uiModel.mixtures.filter { $0.count > 0 }
+                    if !carriedMix.isEmpty {
+                        Text("MIXED SPELLS")
+                            .font(ScreenTheme.mono(9.5, weight: .semibold))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                            .padding(.top, 2)
+                        let cols = [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
+                        LazyVGrid(columns: cols, alignment: .leading, spacing: 2) {
+                            ForEach(carriedMix) { sp in
+                                HStack {
+                                    Text("\(sp.letter)-\(sp.name)")
+                                        .font(ScreenTheme.mono(10.5))
+                                        .foregroundStyle(ScreenTheme.inkPrimary.opacity(0.85))
+                                        .lineLimit(1)
+                                    Spacer(minLength: 2)
+                                    Text("×\(sp.count)")
+                                        .font(ScreenTheme.mono(10.5, weight: .semibold))
+                                        .foregroundStyle(ScreenTheme.amber)
+                                }
+                            }
+                        }
+                    }
+
+                    if carriedReags.isEmpty && carriedMix.isEmpty {
+                        Text("Satchel empty.")
+                            .font(ScreenTheme.mono(10.5))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                    }
+                }
+            }
+            .frame(maxHeight: 135)
+
+            HStack(spacing: 10) {
+                ConsoleTextLink(
+                    text: "Mix spells in Grimoire (⌘B) ↗",
+                    color: ScreenTheme.cyan,
+                    font: ScreenTheme.mono(10.5, weight: .medium)
+                ) {
+                    zu4_macos_open_spellbook()
+                }
+                Spacer()
+                ConsoleTextLink(
+                    text: "Quest & Gear Tome (⌘K) ↗",
+                    color: ScreenTheme.inkMuted,
+                    hoverColor: ScreenTheme.amber,
+                    font: ScreenTheme.mono(10.5, weight: .regular)
+                ) {
+                    zu4_macos_open_tome()
+                }
+            }
+        }
+    }
+
+    private func hpColor(_ m: PartyMemberSnapshot) -> Color {
+        if m.statusChar == "D" || m.hp <= 0 { return ScreenTheme.red }
+        if m.hpMax > 0 && Double(m.hp) / Double(m.hpMax) < 0.35 { return ScreenTheme.amber }
+        return ScreenTheme.green
+    }
+
+    private func statusColor(_ status: Character) -> Color {
+        switch status {
+        case "D": return ScreenTheme.red
+        case "P", "S": return ScreenTheme.amber
+        default: return ScreenTheme.inkFaint
+        }
+    }
+
+    // MARK: - Active Conversation Console (Flat Typographic Stream + Plain-Text Topics)
+
+    private var activeConversationConsole: some View {
+        VStack(spacing: 0) {
+            // Single quiet speaker banner
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text((model.activeSpeaker.isEmpty ? "CONVERSATION" : model.activeSpeaker).uppercased())
+                    .font(ScreenTheme.mono(11.5, weight: .bold))
+                    .foregroundStyle(ScreenTheme.amber)
+                    .lineLimit(1)
+                if !model.convAppearance.isEmpty {
+                    Text("·")
+                        .font(ScreenTheme.mono(11))
+                        .foregroundStyle(ScreenTheme.inkFaint)
+                    Text(model.convAppearance)
+                        .font(ScreenTheme.proseItalic(12))
+                        .foregroundStyle(ScreenTheme.inkMuted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                }
+                Spacer(minLength: 6)
+                ConsoleTextLink(
+                    text: "Tome ↗",
+                    color: ScreenTheme.inkMuted,
+                    hoverColor: ScreenTheme.amber,
+                    font: ScreenTheme.mono(10.5, weight: .regular)
+                ) {
+                    UltimatumTomeModel.shared.openChronicle(speaker: model.activeSpeaker)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+
+            Rectangle().fill(ScreenTheme.rule).frame(height: 0.5)
+
+            // Dense flat transcript (proportional serif for prose, bold cyan mono for player input)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 5) {
+                        ForEach(model.convTurns) { turn in
+                            conversationLine(turn)
+                                .id(turn.id)
+                        }
+                        Color.clear
+                            .frame(height: 1)
+                            .id("conv-bottom")
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 8)
+                }
+                .onChange(of: model.convTurns.last?.id) { _, _ in
+                    scrollConvToBottom(proxy)
+                }
+                .onChange(of: model.convPromptMode) { _, _ in
+                    scrollConvToBottom(proxy)
+                }
+                .onChange(of: model.activeTopics.count) { _, _ in
+                    scrollConvToBottom(proxy)
+                }
+                .onAppear {
+                    scrollConvToBottom(proxy, animated: false)
+                }
+            }
+
+            Rectangle().fill(ScreenTheme.ruleStrong).frame(height: 1)
+            conversationInputArea
+        }
+        .background(ScreenTheme.bg)
+    }
+
+    private func scrollConvToBottom(_ proxy: ScrollViewProxy, animated: Bool = true) {
+        DispatchQueue.main.async {
+            if animated {
+                withAnimation(.easeOut(duration: 0.14)) {
+                    proxy.scrollTo("conv-bottom", anchor: .bottom)
+                }
+            } else {
+                proxy.scrollTo("conv-bottom", anchor: .bottom)
+            }
         }
     }
 
     @ViewBuilder
-    private var conversationInputDeck: some View {
-        let promptMode = Zu4DesktopConvPrompt(rawValue: UInt32(model.convPromptMode))
-        VStack(alignment: .leading, spacing: 8) {
-            if !model.convPromptHint.isEmpty {
-                Text(model.convPromptHint)
-                    .font(.caption.weight(.medium))
-                    .foregroundStyle(.secondary)
+    private func conversationLine(_ turn: ConvTurnItem) -> some View {
+        if turn.isPlayer {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text(">")
+                    .font(ScreenTheme.mono(11.5, weight: .bold))
+                    .foregroundStyle(ScreenTheme.amber)
+                Text(turn.text)
+                    .font(ScreenTheme.mono(12, weight: .semibold))
+                    .foregroundStyle(ScreenTheme.cyan)
+                    .textSelection(.enabled)
             }
+            .padding(.top, 4)
+        } else {
+            Text(turn.text)
+                .font(ScreenTheme.prose(14.5))
+                .foregroundStyle(ScreenTheme.inkPrimary)
+                .lineSpacing(2.5)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 
+    @ViewBuilder
+    private var conversationInputArea: some View {
+        let promptMode = Zu4DesktopConvPrompt(rawValue: UInt32(model.convPromptMode))
+        VStack(alignment: .leading, spacing: 6) {
             switch promptMode {
             case ZU4_CONV_PROMPT_YESNO:
-                HStack(spacing: 8) {
-                    Button {
+                HStack(spacing: 16) {
+                    if !model.convPromptHint.isEmpty {
+                        Text(model.convPromptHint)
+                            .font(ScreenTheme.proseItalic(12.5))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                            .lineLimit(1)
+                    }
+                    ConsoleTextLink(text: "[Y] Yes", color: ScreenTheme.cyan, font: ScreenTheme.mono(12.5, weight: .semibold)) {
                         model.submitChoice("y")
-                    } label: {
-                        HStack(spacing: 6) {
-                            keycapBadge("Y", inverted: true)
-                            Text("Yes")
-                                .font(.callout.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
                     }
-                    .buttonStyle(.borderedProminent)
-
-                    Button {
+                    ConsoleTextLink(text: "[N] No", color: ScreenTheme.amber, font: ScreenTheme.mono(12.5, weight: .semibold)) {
                         model.submitChoice("n")
-                    } label: {
-                        HStack(spacing: 6) {
-                            keycapBadge("N", inverted: false)
-                            Text("No")
-                                .font(.callout.weight(.semibold))
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
                     }
-                    .buttonStyle(.bordered)
+                    Spacer()
                 }
 
             case ZU4_CONV_PROMPT_CHOICES:
-                let cols = model.activeTopics.count == 1
-                    ? [GridItem(.flexible())]
-                    : [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
-                LazyVGrid(columns: cols, spacing: 6) {
-                    ForEach(model.activeTopics) { choice in
-                        let keyText = displayChoiceKey(choice.keyword)
-                        Button {
-                            model.submitChoice(choice.keyword)
-                        } label: {
-                            HStack(spacing: 5) {
-                                if !keyText.isEmpty {
-                                    keycapBadge(keyText, inverted: choice.isContextual && model.activeTopics.count == 1)
-                                }
-                                Text(choice.title)
-                                    .font(.callout.weight(choice.isDismiss ? .regular : .medium))
-                                    .lineLimit(1)
-                                Spacer(minLength: 0)
+                VStack(alignment: .leading, spacing: 4) {
+                    if !model.convPromptHint.isEmpty {
+                        Text(model.convPromptHint)
+                            .font(ScreenTheme.proseItalic(12))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                            .lineLimit(1)
+                    }
+                    FlowWrapLayout(horizontalSpacing: 12, verticalSpacing: 4) {
+                        ForEach(model.activeTopics) { choice in
+                            let keyText = displayChoiceKey(choice.keyword)
+                            let label = keyText.isEmpty ? choice.title : "[\(keyText)] \(choice.title)"
+                            ConsoleTextLink(
+                                text: label,
+                                color: choice.isDismiss ? ScreenTheme.inkMuted : (choice.isContextual ? ScreenTheme.cyan : ScreenTheme.inkPrimary.opacity(0.9)),
+                                hoverColor: ScreenTheme.amber,
+                                font: ScreenTheme.mono(12, weight: choice.isDismiss ? .regular : .medium)
+                            ) {
+                                model.submitChoice(choice.keyword)
                             }
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 5)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .buttonStyle(.bordered)
-                        .tint(choice.isDismiss ? .secondary : (choice.isContextual ? .accentColor : .primary))
                     }
                 }
 
             case ZU4_CONV_PROMPT_AMOUNT:
-                VStack(alignment: .leading, spacing: 6) {
-                    HStack(spacing: 5) {
-                        ForEach(quickAmounts(maxDigits: model.convAmountMaxDigits), id: \.self) { amt in
-                            Button("\(amt)") {
-                                convInputFocused = false
-                                model.submitTopic("\(amt)")
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 0) {
+                        Text("Gold \(uiModel.gold)  ·  ")
+                            .font(ScreenTheme.mono(11))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+                        FlowWrapLayout(horizontalSpacing: 0, verticalSpacing: 3) {
+                            let presets = quickAmounts(maxDigits: model.convAmountMaxDigits)
+                            ForEach(Array(presets.enumerated()), id: \.element) { idx, amt in
+                                HStack(spacing: 0) {
+                                    ConsoleTextLink(text: "\(amt)", color: ScreenTheme.cyan, font: ScreenTheme.mono(11.5, weight: .medium)) {
+                                        convInputFocused = false
+                                        model.submitTopic("\(amt)")
+                                    }
+                                    if idx < presets.count - 1 {
+                                        Text(" · ")
+                                            .font(ScreenTheme.mono(11))
+                                            .foregroundStyle(ScreenTheme.inkFaint)
+                                    }
+                                }
                             }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
                         }
                     }
                     HStack(spacing: 6) {
-                        TextField("Enter amount (Gold: \(uiModel.gold))…", text: liveInputBinding)
-                            .textFieldStyle(.roundedBorder)
-                            .font(.callout)
+                        Text(">")
+                            .font(ScreenTheme.mono(12.5, weight: .bold))
+                            .foregroundStyle(ScreenTheme.amber)
+                        TextField("amount…", text: liveInputBinding)
+                            .textFieldStyle(.plain)
+                            .font(ScreenTheme.mono(12.5))
+                            .foregroundStyle(ScreenTheme.inkPrimary)
                             .focused($convInputFocused)
-                            .onSubmit {
-                                submitCustomAmount()
-                            }
+                            .onSubmit { submitCustomAmount() }
                             .onExitCommand {
                                 convInputFocused = false
                                 zu4_macos_return_focus_to_game()
                             }
-                        Button("Send") {
+                        ConsoleTextLink(text: "↩", color: ScreenTheme.amber, font: ScreenTheme.mono(12.5, weight: .bold)) {
                             submitCustomAmount()
                         }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
                     }
+                    .padding(.vertical, 2)
                 }
 
             case ZU4_CONV_PROMPT_TOPICS:
                 let contextual = model.activeTopics.filter { $0.isContextual && !$0.isDismiss }
                 let standard = model.activeTopics.filter { !$0.isContextual && !$0.isDismiss }
                 let dismiss = model.activeTopics.filter { $0.isDismiss }
-                let cols = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
 
+                // Plain-text inline list of legal words mentioned by this speaker
                 if !contextual.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Mentioned Here")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        LazyVGrid(columns: cols, spacing: 6) {
-                            ForEach(contextual) { topic in
-                                if topic.alreadyAsked {
-                                    Button {
-                                        convInputFocused = false
-                                        model.submitTopic(topic.keyword)
-                                    } label: {
-                                        HStack(spacing: 4) {
-                                            Text(topic.title)
-                                                .font(.callout)
-                                                .lineLimit(1)
-                                            Image(systemName: "checkmark")
-                                                .font(.caption2.weight(.semibold))
-                                        }
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 3)
-                                    }
-                                    .buttonStyle(.bordered)
-                                    .controlSize(.small)
-                                } else {
-                                    Button {
-                                        convInputFocused = false
-                                        model.submitTopic(topic.keyword)
-                                    } label: {
-                                        Text(topic.title)
-                                            .font(.callout.weight(.semibold))
-                                            .lineLimit(1)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 3)
-                                    }
-                                    .buttonStyle(.borderedProminent)
-                                    .controlSize(.small)
+                    let wordFlow = FlowWrapLayout(horizontalSpacing: 0, verticalSpacing: 3) {
+                        Text("Mentioned: ")
+                            .font(ScreenTheme.mono(11, weight: .regular))
+                            .foregroundStyle(ScreenTheme.inkMuted)
+
+                        ForEach(Array(contextual.enumerated()), id: \.element.id) { idx, topic in
+                            HStack(spacing: 0) {
+                                ConsoleTextLink(
+                                    text: topic.alreadyAsked ? "\(topic.title)✓" : topic.title,
+                                    color: topic.alreadyAsked ? ScreenTheme.inkMuted.opacity(0.68) : ScreenTheme.cyan,
+                                    hoverColor: ScreenTheme.amber,
+                                    font: ScreenTheme.mono(11.5, weight: topic.alreadyAsked ? .regular : .semibold)
+                                ) {
+                                    convInputFocused = false
+                                    model.submitTopic(topic.keyword)
+                                }
+                                if idx < contextual.count - 1 {
+                                    Text(" · ")
+                                        .font(ScreenTheme.mono(11))
+                                        .foregroundStyle(ScreenTheme.inkFaint)
                                 }
                             }
                         }
                     }
-                }
 
-                if !standard.isEmpty || !dismiss.isEmpty {
-                    LazyVGrid(columns: cols, spacing: 6) {
-                        ForEach(standard) { topic in
-                            Button {
-                                convInputFocused = false
-                                model.submitTopic(topic.keyword)
-                            } label: {
-                                HStack(spacing: 4) {
-                                    Text(topic.title)
-                                        .font(.callout)
-                                        .lineLimit(1)
-                                    if topic.alreadyAsked {
-                                        Image(systemName: "checkmark")
-                                            .font(.caption2)
-                                    }
-                                }
-                                .foregroundStyle(topic.alreadyAsked ? .secondary : .primary)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 2)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
+                    if contextual.count > 18 {
+                        ScrollView(.vertical, showsIndicators: true) {
+                            wordFlow
+                                .padding(.trailing, 4)
                         }
-                        ForEach(dismiss) { topic in
-                            Button {
-                                convInputFocused = false
-                                model.submitTopic(topic.keyword)
-                            } label: {
-                                Text(topic.title)
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 2)
-                            }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                        }
+                        .frame(height: 78)
+                    } else {
+                        wordFlow
                     }
                 }
 
-                HStack(spacing: 6) {
+                // Single quiet line for standard baseline words + remembered Topics menu
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    ForEach(Array(standard.enumerated()), id: \.element.id) { idx, topic in
+                        let shortTitle = (topic.title == "Appearance") ? "look" : topic.title.lowercased()
+                        ConsoleTextLink(
+                            text: topic.alreadyAsked ? "\(shortTitle)✓" : shortTitle,
+                            color: topic.alreadyAsked ? ScreenTheme.inkMuted.opacity(0.55) : ScreenTheme.inkPrimary.opacity(0.75),
+                            hoverColor: ScreenTheme.amber,
+                            font: ScreenTheme.mono(11, weight: .regular)
+                        ) {
+                            convInputFocused = false
+                            model.submitTopic(topic.keyword)
+                        }
+                        if idx < standard.count - 1 || !dismiss.isEmpty {
+                            Text(" · ")
+                                .font(ScreenTheme.mono(10.5))
+                                .foregroundStyle(ScreenTheme.inkFaint)
+                        }
+                    }
+
+                    ForEach(dismiss) { topic in
+                        ConsoleTextLink(
+                            text: topic.title == "Goodbye" ? "bye" : topic.title.lowercased(),
+                            color: ScreenTheme.amber.opacity(0.82),
+                            hoverColor: ScreenTheme.amber,
+                            font: ScreenTheme.mono(11, weight: .medium)
+                        ) {
+                            convInputFocused = false
+                            model.submitTopic(topic.keyword)
+                        }
+                    }
+
+                    Spacer(minLength: 6)
+
                     if !model.askableTopics.isEmpty {
                         Menu {
                             let questItems = model.askableTopics.filter { $0.group == "Quest" }
@@ -1264,18 +1324,26 @@ struct UltimatumJournalSidebarView: View {
                                 }
                             }
                         } label: {
-                            Label("Ask About", systemImage: "text.book.closed")
-                                .font(.caption)
+                            Text("Known ▾")
+                                .font(ScreenTheme.mono(10.5, weight: .medium))
+                                .foregroundStyle(ScreenTheme.amber)
                         }
-                        .menuStyle(.borderedButton)
-                        .controlSize(.small)
+                        .menuStyle(.borderlessButton)
                         .fixedSize()
-                        .help("Ask about any quest concept you've heard of (unfiltered — no spoilers)")
+                        .help("Ask about a quest topic, virtue, or reagent you've heard of")
                     }
+                }
 
-                    TextField("Type a topic or word…", text: liveInputBinding)
-                        .textFieldStyle(.roundedBorder)
-                        .font(.callout)
+                // Direct typing prompt line
+                HStack(spacing: 6) {
+                    Text(">")
+                        .font(ScreenTheme.mono(12.5, weight: .bold))
+                        .foregroundStyle(ScreenTheme.amber)
+
+                    TextField(model.convPromptHint.isEmpty ? "type topic…" : model.convPromptHint, text: liveInputBinding)
+                        .textFieldStyle(.plain)
+                        .font(ScreenTheme.mono(12.5))
+                        .foregroundStyle(ScreenTheme.inkPrimary)
                         .focused($convInputFocused)
                         .onSubmit {
                             submitCustomTopic()
@@ -1284,22 +1352,32 @@ struct UltimatumJournalSidebarView: View {
                             convInputFocused = false
                             zu4_macos_return_focus_to_game()
                         }
-                    Button("Ask") {
-                        submitCustomTopic()
+
+                    let canAsk = !model.activeInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    if canAsk {
+                        ConsoleTextLink(text: "↩", color: ScreenTheme.cyan, font: ScreenTheme.mono(12.5, weight: .bold)) {
+                            submitCustomTopic()
+                        }
                     }
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.small)
-                    .disabled(model.activeInputText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 4)
+                .background(ScreenTheme.bgSubtle)
+                .clipShape(RoundedRectangle(cornerRadius: 3))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 3)
+                        .stroke(convInputFocused ? ScreenTheme.cyan.opacity(0.45) : ScreenTheme.rule, lineWidth: 0.8)
+                )
 
             default:
-                Text("Waiting for response…")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("…")
+                    .font(ScreenTheme.mono(11.5))
+                    .foregroundStyle(ScreenTheme.inkMuted)
             }
         }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor).opacity(0.65))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(ScreenTheme.bg)
     }
 
     private func submitCustomTopic() {
@@ -1329,436 +1407,136 @@ struct UltimatumJournalSidebarView: View {
         return String(first).uppercased()
     }
 
-    private func keycapBadge(_ label: String, inverted: Bool) -> some View {
-        Text(label)
-            .font(.system(size: 10, weight: .bold, design: .monospaced))
-            .padding(.horizontal, 4)
-            .padding(.vertical, 1)
-            .background(inverted ? Color.white.opacity(0.22) : Color.secondary.opacity(0.22))
-            .clipShape(RoundedRectangle(cornerRadius: 3))
-    }
+    // MARK: - Exploration Live Log Console (Same Flat Typographic Plane)
 
-    private var liveMessageLogView: some View {
+    private var liveLogConsole: some View {
         Group {
             if model.logLines.isEmpty {
-                emptyState(
-                    icon: "text.alignleft",
-                    title: uiModel.hasGame ? "Adventure Log Ready" : "Welcome to Britannia",
-                    subtitle: uiModel.hasGame
-                        ? "Game messages, combat results, and explorations will stream here in crisp Retina text."
-                        : "Start or continue your quest. During play, conversations and game messages appear right here."
-                )
-            } else {
-                ScrollViewReader { proxy in
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 6) {
-                            ForEach(Array(model.logLines.enumerated()), id: \.element.id) { idx, entry in
-                                let isRecent = idx >= model.logLines.count - 3
-                                if entry.kind == 1 {
-                                    Button {
-                                        model.selectedTab = .journal
-                                    } label: {
-                                        HStack(spacing: 7) {
-                                            Image(systemName: "bubble.left.and.bubble.right")
-                                                .font(.caption)
-                                                .foregroundStyle(.tint)
-                                            Text(entry.text)
-                                                .font(.caption.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                                .lineLimit(2)
-                                            Spacer(minLength: 4)
-                                            Text("Journal")
-                                                .font(.caption2.weight(.semibold))
-                                                .foregroundStyle(.tint)
-                                            Image(systemName: "chevron.right")
-                                                .font(.system(size: 9, weight: .semibold))
-                                                .foregroundStyle(.tint)
-                                        }
-                                        .padding(.horizontal, 9)
-                                        .padding(.vertical, 6)
-                                        .background(Color.accentColor.opacity(0.08))
-                                        .clipShape(RoundedRectangle(cornerRadius: 7))
-                                    }
-                                    .buttonStyle(.plain)
-                                    .id(entry.id)
-                                } else if entry.kind == 2 || entry.kind == 3 {
-                                    let positive = (entry.kind == 2)
-                                    HStack(alignment: .top, spacing: 6) {
-                                        Text(positive ? "✦" : "✧")
-                                            .font(.caption)
-                                            .foregroundStyle(positive ? .yellow : .orange)
-                                        Text(entry.text)
-                                            .font(.caption)
-                                            .foregroundStyle(positive ? Color.primary.opacity(0.92) : Color.orange.opacity(0.92))
-                                            .fixedSize(horizontal: false, vertical: true)
-                                        Spacer(minLength: 0)
-                                    }
-                                    .padding(.horizontal, 9)
-                                    .padding(.vertical, 5)
-                                    .background((positive ? Color.yellow : Color.orange).opacity(0.09))
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                                    .id(entry.id)
-                                } else {
-                                    Text(entry.text)
-                                        .font(.callout)
-                                        .foregroundStyle(isRecent ? .primary : .secondary)
-                                        .textSelection(.enabled)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.horizontal, 8)
-                                        .padding(.vertical, 4)
-                                        .background(isRecent ? Color(nsColor: .controlBackgroundColor).opacity(0.65) : Color.clear)
-                                        .clipShape(RoundedRectangle(cornerRadius: 6))
-                                        .id(entry.id)
-                                }
-                            }
-                        }
-                        .padding(10)
-                    }
-                    .onChange(of: model.logLines.last?.id) { _, lastId in
-                        if let lastId {
-                            proxy.scrollTo(lastId, anchor: .bottom)
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Journal, Notes & Editor Views
-
-    private func personGroupCard(_ group: PersonPassageGroup) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(group.speaker)
-                    .font(.subheadline.weight(.semibold))
-                if !group.place.isEmpty {
-                    Text("· \(group.place)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Text("\(group.passages.count)")
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.tertiary)
-            }
-
-            ForEach(group.passages) { item in
-                let attached = model.note(forPassage: item.id)
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .top, spacing: 6) {
-                        if item.isQuestClue {
-                            Text("CLUE")
-                                .font(.system(size: 8, weight: .bold))
-                                .padding(.horizontal, 4)
-                                .padding(.vertical, 1)
-                                .background(Color.accentColor.opacity(0.18))
-                                .foregroundStyle(.tint)
-                                .clipShape(Capsule())
-                                .padding(.top, 2)
-                        }
-                        if !item.topic.isEmpty && item.topic.lowercased() != "introduction" {
-                            Text(item.topic.capitalized)
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                                .padding(.top, 1)
-                        }
-                        Spacer()
-                        Button {
-                            model.toggleFavorite(passageIndex: item.id)
-                        } label: {
-                            Image(systemName: item.favorite ? "star.fill" : "star")
-                                .font(.caption)
-                                .foregroundStyle(item.favorite ? .yellow : .secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!model.writable)
-
-                        Button {
-                            model.beginEditingNote(forPassage: item)
-                        } label: {
-                            Image(systemName: attached != nil ? "note.text.badge.plus" : "square.and.pencil")
-                                .font(.caption)
-                                .foregroundStyle(attached != nil ? Color.accentColor : Color.secondary)
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(!model.writable)
-                    }
-
-                    Text(item.text
-                        .replacingOccurrences(of: "\n", with: " ")
-                        .trimmingCharacters(in: .whitespacesAndNewlines))
-                        .font(.callout)
-                        .textSelection(.enabled)
-                        .fixedSize(horizontal: false, vertical: true)
-
-                    if let attached {
-                        HStack(alignment: .top, spacing: 5) {
-                            Image(systemName: "note.text")
-                                .font(.caption2)
-                                .foregroundStyle(.tint)
-                                .padding(.top, 2)
-                            Text(attached.text)
-                                .font(.caption)
-                                .textSelection(.enabled)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer()
-                        }
-                        .padding(6)
-                        .background(Color.accentColor.opacity(0.09))
-                        .clipShape(RoundedRectangle(cornerRadius: 5))
-                        .onTapGesture {
-                            model.beginEditingNote(forPassage: item)
-                        }
-                    }
-                }
-                .padding(.top, 4)
-                if item.id != group.passages.last?.id {
-                    Divider().opacity(0.45)
-                }
-            }
-        }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func passageCard(_ item: JournalPassageItem) -> some View {
-        let attached = model.note(forPassage: item.id)
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(item.speaker.isEmpty ? item.source : item.speaker)
-                        .font(.subheadline.weight(.semibold))
-                    HStack(spacing: 4) {
-                        if !item.place.isEmpty {
-                            Text(item.place)
-                        }
-                        if !item.topic.isEmpty {
-                            Text("· \(item.topic)")
-                        }
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    model.toggleFavorite(passageIndex: item.id)
-                } label: {
-                    Image(systemName: item.favorite ? "star.fill" : "star")
-                        .foregroundStyle(item.favorite ? .yellow : .secondary)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.writable)
-                .help(item.favorite ? "Remove Bookmark" : "Bookmark Entry")
-
-                Button {
-                    model.beginEditingNote(forPassage: item)
-                } label: {
-                    Image(systemName: attached != nil ? "note.text.badge.plus" : "square.and.pencil")
-                        .foregroundStyle(attached != nil ? Color.accentColor : Color.secondary)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.writable)
-                .help(attached != nil ? "Edit Attached Note" : "Attach Note")
-            }
-
-            Text(item.text.trimmingCharacters(in: .whitespacesAndNewlines))
-                .font(.callout)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let attached {
-                HStack(alignment: .top, spacing: 6) {
-                    Image(systemName: "note.text")
-                        .font(.caption)
-                        .foregroundStyle(.tint)
-                        .padding(.top, 2)
-                    Text(attached.text)
-                        .font(.caption)
-                        .foregroundStyle(.primary)
-                        .textSelection(.enabled)
+                VStack(alignment: .leading, spacing: 6) {
+                    Spacer()
+                    Text(uiModel.hasGame ? "BRITANNIA READY" : "ULTIMA IV · QUEST OF THE AVATAR")
+                        .font(ScreenTheme.mono(11, weight: .semibold))
+                        .foregroundStyle(ScreenTheme.amber)
+                    Text(uiModel.hasGame
+                         ? "Exploration messages, combat reports, and conversations stream here. Open the Tome (⌘K), Grimoire (⌘B), or Atlas (⌘M) anytime."
+                         : "Begin your quest or choose Journey Onward.")
+                        .font(ScreenTheme.prose(13.5))
+                        .foregroundStyle(ScreenTheme.inkMuted)
+                        .lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                 }
-                .padding(7)
-                .background(Color.accentColor.opacity(0.09))
-                .clipShape(RoundedRectangle(cornerRadius: 6))
-                .onTapGesture {
-                    model.beginEditingNote(forPassage: item)
-                }
-            }
-        }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func noteCard(_ item: JournalNoteItem) -> some View {
-        let linked = item.passageIndex >= 0 ? model.passage(forIndex: item.passageIndex) : nil
-        return VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                if let linked {
-                    Label(linked.speaker.isEmpty ? linked.source : "\(linked.speaker) (\(linked.place))",
-                          systemImage: "link")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                } else {
-                    Label("Standalone Note", systemImage: "note.text")
-                        .font(.caption.weight(.medium))
-                        .foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button {
-                    model.beginEditingExistingNote(item)
-                } label: {
-                    Image(systemName: "pencil")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.writable)
-
-                Button {
-                    model.deleteNote(id: item.id)
-                } label: {
-                    Image(systemName: "trash")
-                        .foregroundStyle(.secondary)
-                }
-                .buttonStyle(.plain)
-                .disabled(!model.writable)
-            }
-
-            Text(item.text)
-                .font(.callout)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
-
-            if let linked {
-                Text("“\(linked.text.trimmingCharacters(in: .whitespacesAndNewlines))”")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-                    .padding(.top, 2)
-            }
-        }
-        .padding(10)
-        .background(Color(nsColor: .controlBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func noteEditorPane(_ state: UltimatumJournalModel.NoteEditorState) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(state.existingNoteId == 0 ? "New Note" : "Edit Note")
-                    .font(.headline)
-                Spacer()
-                Button("Cancel") {
-                    model.editingNote = nil
-                    zu4_macos_return_focus_to_game()
-                }
-                .keyboardShortcut(.cancelAction)
-
-                Button("Save") {
-                    model.commitNoteEdit()
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.return, modifiers: .command)
-            }
-
-            if let preview = state.passagePreview {
-                Text(preview)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(4)
-                    .padding(8)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-            }
-
-            TextEditor(text: Binding(
-                get: { model.editingNote?.draftText ?? "" },
-                set: { newValue in
-                    if var current = model.editingNote {
-                        current.draftText = newValue
-                        model.editingNote = current
+                .padding(.horizontal, 16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(model.logLines.enumerated()), id: \.element.id) { idx, entry in
+                                let isRecent = idx >= model.logLines.count - 3
+                                if entry.kind == 1 {
+                                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                        Text("▸ \(entry.text)")
+                                            .font(ScreenTheme.mono(11, weight: .regular))
+                                            .foregroundStyle(ScreenTheme.inkMuted)
+                                            .lineLimit(1)
+                                            .truncationMode(.tail)
+                                        Spacer(minLength: 4)
+                                        ConsoleTextLink(
+                                            text: "Tome ↗",
+                                            color: ScreenTheme.amber.opacity(0.8),
+                                            hoverColor: ScreenTheme.amber,
+                                            font: ScreenTheme.mono(10, weight: .regular)
+                                        ) {
+                                            UltimatumTomeModel.shared.openChronicle()
+                                        }
+                                    }
+                                    .padding(.vertical, 2)
+                                    .id(entry.id)
+                                } else if entry.kind == 2 || entry.kind == 3 {
+                                    let positive = (entry.kind == 2)
+                                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                                        Text(positive ? "✦" : "✧")
+                                            .font(ScreenTheme.mono(11))
+                                            .foregroundStyle(positive ? ScreenTheme.amber : ScreenTheme.red)
+                                        Text(entry.text)
+                                            .font(ScreenTheme.prose(13))
+                                            .foregroundStyle(positive ? ScreenTheme.amber.opacity(0.92) : ScreenTheme.red.opacity(0.92))
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                    .padding(.vertical, 1)
+                                    .id(entry.id)
+                                } else {
+                                    Text(entry.text)
+                                        .font(ScreenTheme.prose(13.5))
+                                        .foregroundStyle(isRecent ? ScreenTheme.inkPrimary : ScreenTheme.inkMuted)
+                                        .lineSpacing(2)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                        .frame(maxWidth: .infinity, alignment: .leading)
+                                        .id(entry.id)
+                                }
+                            }
+                            Color.clear
+                                .frame(height: 1)
+                                .id("log-bottom")
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .onChange(of: model.logLines.last?.id) { _, _ in
+                        DispatchQueue.main.async {
+                            proxy.scrollTo("log-bottom", anchor: .bottom)
+                        }
                     }
                 }
-            ))
-            .font(.body)
-            .padding(4)
-            .background(Color(nsColor: .textBackgroundColor))
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(Color.secondary.opacity(0.25), lineWidth: 1)
-            )
-
-            HStack {
-                if state.existingNoteId != 0 {
-                    Button(role: .destructive) {
-                        model.deleteNote(id: state.existingNoteId)
-                        zu4_macos_return_focus_to_game()
-                    } label: {
-                        Label("Delete Note", systemImage: "trash")
-                    }
-                    .buttonStyle(.borderless)
-                }
-                Spacer()
-                Text("⌘↩ Save · Esc Cancel")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
             }
         }
-        .padding(12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
+}
 
-    private func emptyState(icon: String, title: String, subtitle: String) -> some View {
-        VStack(spacing: 8) {
-            Spacer()
-            Image(systemName: icon)
-                .font(.largeTitle)
-                .foregroundStyle(.tertiary)
-            Text(title)
-                .font(.headline)
-                .foregroundStyle(.secondary)
-            Text(subtitle)
-                .font(.caption)
-                .foregroundStyle(.tertiary)
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-            Spacer()
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
+/// Compact left-to-right wrapping layout for conversation topic chips so rich
+/// speakers (Lord British, Hawkwind) pack 3–4 chips per row instead of tall 2-col grids.
+private struct FlowWrapLayout: Layout {
+    var horizontalSpacing: CGFloat = 5
+    var verticalSpacing: CGFloat = 5
 
-    private var footerBar: some View {
-        HStack {
-            Text("⌘L Layout · ⌘G Focus Game")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Focus Game") {
-                searchFocused = false
-                convInputFocused = false
-                zu4_macos_return_focus_to_game()
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
             }
-            .controlSize(.mini)
-            .buttonStyle(.bordered)
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
+            usedWidth = max(usedWidth, min(maxWidth, x - horizontalSpacing))
         }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
+        return CGSize(width: maxWidth.isFinite ? maxWidth : usedWidth, height: y + rowHeight)
     }
 
-    private func tabLabel(_ tab: JournalTab) -> String {
-        switch tab {
-        case .live: return model.convActive ? "Talk" : "Live"
-        case .quests: return "Quests"
-        case .journal: return "Journal"
-        case .notes: return "Notes"
-        case .party: return "Party"
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var rowHeight: CGFloat = 0
+
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 {
+                x = bounds.minX
+                y += rowHeight + verticalSpacing
+                rowHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            rowHeight = max(rowHeight, size.height)
+            x += size.width + horizontalSpacing
         }
     }
 }
@@ -1782,6 +1560,8 @@ public func zu4_swift_journal_refresh() {
 @_cdecl("zu4_swift_journal_new_note")
 public func zu4_swift_journal_new_note() {
     MainActor.assumeIsolated {
+        UltimatumTomeModel.shared.selectChapter(.chronicle)
+        UltimatumTomeModel.shared.chronicleTarget = .fieldNotes
         UltimatumJournalModel.shared.beginNewStandaloneNote()
     }
 }
@@ -1789,6 +1569,8 @@ public func zu4_swift_journal_new_note() {
 @_cdecl("zu4_swift_journal_focus_search")
 public func zu4_swift_journal_focus_search() {
     MainActor.assumeIsolated {
-        UltimatumJournalModel.shared.focusSearchTrigger += 1
+        UltimatumTomeModel.shared.selectChapter(.chronicle)
+        UltimatumTomeModel.shared.chronicleTarget = .allPassages
+        UltimatumTomeModel.shared.chronicleFocusSearchTrigger += 1
     }
 }

@@ -204,6 +204,9 @@ ReadStringController::ReadStringController(int maxlen, TextView *view, const std
 }
 
 bool ReadStringController::keyPressed(int key) {
+    if (EventHandler::getControllerDone())
+        return true;
+
     int valid = true,
         len = value.length();
     std::string::size_type pos = std::string::npos;
@@ -258,6 +261,9 @@ bool ReadStringController::keyPressed(int key) {
 }
 
 void ReadStringController::setBuffer(const std::string &text) {
+    if (EventHandler::getControllerDone())
+        return;
+
     std::string filtered;
     filtered.reserve((size_t)maxlen);
     for (unsigned char ch : text) {
@@ -295,6 +301,8 @@ void ReadStringController::setBuffer(const std::string &text) {
 }
 
 void ReadStringController::submitBuffer(const std::string &text) {
+    if (EventHandler::getControllerDone())
+        return;
     setBuffer(text);
     doneWaiting();
 }

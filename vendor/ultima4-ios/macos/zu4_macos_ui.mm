@@ -21,16 +21,23 @@ void zu4_swift_journal_new_note(void);
 void zu4_swift_journal_focus_search(void);
 void zu4_swift_ui_refresh(void);
 void zu4_swift_reference_refresh(void);
+void zu4_swift_tome_select_grimoire(void);
+void zu4_swift_tome_select_history(void);
+int zu4_swift_tome_is_magic_chapter(void);
 void zu4_macos_return_focus_to_game(void);
 void zu4_macos_toggle_sidebar(void);
 void zu4_macos_toggle_atlas(void);
+void zu4_macos_open_tome(void);
+void zu4_macos_toggle_tome(void);
+void zu4_macos_open_spellbook(void);
 void zu4_macos_toggle_spellbook(void);
 int zu4_macos_is_classic_layout(void);
 void zu4_macos_toggle_classic_layout(void);
 }
 
-static const CGFloat kSidebarWidthPoints = 400.0;
-static const CGFloat kBottomBarHeightPoints = 76.0;
+static CGFloat g_sidebarWidthPoints = 420.0;
+static const CGFloat kBottomBarHeightPoints = 58.0;
+static const CGFloat kDividerHitWidth = 7.0;
 
 static SDL_Window *g_sdlWindow = NULL;
 static NSWindow *g_nsWindow = nil;
@@ -49,11 +56,13 @@ static BOOL g_classicLayout = NO;
 static BOOL g_viewportCropped = NO;
 static BOOL g_journalRefreshScheduled = NO;
 static BOOL g_uiRefreshScheduled = NO;
+static uint64_t g_suppressKeyUntilMs = 0;
 static NSRect g_gameRectPoints = NSZeroRect;
 
 static CGFloat currentSidebarWidth(CGFloat totalWidth) {
     if (!g_sidebarVisible) return 0.0;
-    return MIN(kSidebarWidthPoints, MAX(280.0, totalWidth * 0.40));
+    CGFloat maxAllowed = MAX(260.0, totalWidth - 260.0);
+    return MIN(maxAllowed, MAX(260.0, g_sidebarWidthPoints));
 }
 
 static void recomputeGameRect(void) {
@@ -92,7 +101,8 @@ static void layoutChromeViews(void) {
         g_sidebarContainer.hidden = !g_sidebarVisible;
     }
     if (g_sidebarDivider) {
-        g_sidebarDivider.frame = NSMakeRect(bounds.size.width - sideW - 1.0, 0, 1.0, bounds.size.height);
+        g_sidebarDivider.frame = NSMakeRect(bounds.size.width - sideW - floor(kDividerHitWidth * 0.5),
+                                            0, kDividerHitWidth, bounds.size.height);
         g_sidebarDivider.hidden = !g_sidebarVisible;
     }
     if (g_bottomBarContainer) {
@@ -128,10 +138,84 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
     return YES;
 }
 
+@interface Zu4SplitDividerView : NSView {
+    BOOL _hovering;
+    BOOL _dragging;
+    NSTrackingArea *_trackingArea;
+}
+@end
+
+@implementation Zu4SplitDividerView
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_trackingArea) {
+        [self removeTrackingArea:_trackingArea];
+    }
+    _trackingArea = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                                 options:(NSTrackingMouseEnteredAndExited |
+                                                          NSTrackingActiveInKeyWindow |
+                                                          NSTrackingInVisibleRect)
+                                                   owner:self
+                                                userInfo:nil];
+    [self addTrackingArea:_trackingArea];
+}
+
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:[NSCursor resizeLeftRightCursor]];
+}
+
+- (void)mouseEntered:(NSEvent *)event {
+    (void)event;
+    _hovering = YES;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseExited:(NSEvent *)event {
+    (void)event;
+    _hovering = NO;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDown:(NSEvent *)event {
+    (void)event;
+    _dragging = YES;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)mouseDragged:(NSEvent *)event {
+    if (!g_nsWindow || !g_nsWindow.contentView) return;
+    NSPoint pt = [g_nsWindow.contentView convertPoint:event.locationInWindow fromView:nil];
+    CGFloat totalW = g_nsWindow.contentView.bounds.size.width;
+    CGFloat desiredSideW = totalW - pt.x;
+    CGFloat maxAllowed = MAX(260.0, totalW - 260.0);
+    g_sidebarWidthPoints = MIN(maxAllowed, MAX(260.0, desiredSideW));
+    layoutChromeViews();
+}
+
+- (void)mouseUp:(NSEvent *)event {
+    (void)event;
+    _dragging = NO;
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect {
+    (void)dirtyRect;
+    CGFloat midX = floor(self.bounds.size.width * 0.5);
+    if (_dragging || _hovering) {
+        [[NSColor colorWithCalibratedRed:0.44 green:0.84 blue:0.79 alpha:(_dragging ? 0.65 : 0.35)] setFill];
+        NSRectFill(NSMakeRect(midX - 0.5, 0, 2.0, self.bounds.size.height));
+    } else {
+        [[NSColor colorWithCalibratedRed:0.26 green:0.29 blue:0.35 alpha:0.65] setFill];
+        NSRectFill(NSMakeRect(midX, 0, 1.0, self.bounds.size.height));
+    }
+}
+@end
+
 @interface Zu4MacMenuTarget : NSObject
 - (void)toggleJournal:(id)sender;
 - (void)toggleClassicLayout:(id)sender;
 - (void)toggleAtlas:(id)sender;
+- (void)toggleTome:(id)sender;
 - (void)toggleSpellbook:(id)sender;
 - (void)toggleGlobalTopicHints:(id)sender;
 - (void)toggleConscienceNotes:(id)sender;
@@ -155,6 +239,11 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
 - (void)toggleAtlas:(id)sender {
     (void)sender;
     zu4_macos_toggle_atlas();
+}
+
+- (void)toggleTome:(id)sender {
+    (void)sender;
+    zu4_macos_toggle_tome();
 }
 
 - (void)toggleSpellbook:(id)sender {
@@ -182,14 +271,14 @@ static BOOL pointToGameCoords(NSPoint pt, int *outGx, int *outGy) {
 
 - (void)newNote:(id)sender {
     (void)sender;
-    if (!g_sidebarVisible) zu4_macos_toggle_sidebar();
     zu4_swift_journal_new_note();
+    zu4_macos_open_tome();
 }
 
 - (void)searchJournal:(id)sender {
     (void)sender;
-    if (!g_sidebarVisible) zu4_macos_toggle_sidebar();
     zu4_swift_journal_focus_search();
+    zu4_macos_open_tome();
 }
 
 - (void)focusGame:(id)sender {
@@ -259,7 +348,13 @@ static void installMacMenuBar(void) {
         atlasItem.target = g_menuTarget;
         [viewMenu addItem:atlasItem];
 
-        NSMenuItem *spellItem = [[NSMenuItem alloc] initWithTitle:@"Book of Mystic Wisdom (Spellbook)"
+        NSMenuItem *tomeItem = [[NSMenuItem alloc] initWithTitle:@"Companion Tome (Quest & Chronicle)"
+                                                          action:@selector(toggleTome:)
+                                                   keyEquivalent:@"k"];
+        tomeItem.target = g_menuTarget;
+        [viewMenu addItem:tomeItem];
+
+        NSMenuItem *spellItem = [[NSMenuItem alloc] initWithTitle:@"Book of Mystic Wisdom (Grimoire)"
                                                            action:@selector(toggleSpellbook:)
                                                     keyEquivalent:@"b"];
         spellItem.target = g_menuTarget;
@@ -320,6 +415,22 @@ extern "C" {
 
 void zu4_macos_return_focus_to_game(void) {
     if (!g_nsWindow) return;
+    BOOL fromTextOrKey = NO;
+    NSResponder *fr = g_nsWindow.firstResponder;
+    if (fr && [fr isKindOfClass:[NSText class]]) {
+        fromTextOrKey = YES;
+    }
+    NSEvent *curEvent = [NSApp currentEvent];
+    if (curEvent && (curEvent.type == NSEventTypeKeyDown || curEvent.type == NSEventTypeKeyUp)) {
+        fromTextOrKey = YES;
+    }
+    if (fromTextOrKey) {
+        // Discard any Return/Escape keyDown that triggered SwiftUI .onSubmit/.onExitCommand
+        // so it cannot leak into the next ReadStringController as an empty "Bye".
+        g_suppressKeyUntilMs = SDL_GetTicks64() + 120;
+        SDL_FlushEvent(SDL_KEYDOWN);
+        SDL_FlushEvent(SDL_KEYUP);
+    }
     [g_nsWindow makeKeyAndOrderFront:nil];
     [g_nsWindow makeFirstResponder:g_nsWindow.contentView];
 }
@@ -349,28 +460,48 @@ void zu4_macos_toggle_atlas(void) {
     [g_atlasWindow makeKeyAndOrderFront:nil];
 }
 
-void zu4_macos_open_spellbook(void) {
+static void ensureTomeWindowCreated(void) {
     if (!g_spellbookWindow) {
-        NSRect rect = NSMakeRect(150, 120, 780, 610);
+        NSRect rect = NSMakeRect(100, 100, 960, 660);
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
                                   NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable;
         NSWindow *win = [[NSWindow alloc] initWithContentRect:rect
                                                     styleMask:style
                                                       backing:NSBackingStoreBuffered
                                                         defer:NO];
-        win.title = @"The Book of Mystic Wisdom";
+        win.title = @"Britannia Study Desk — Books & Field Notes";
         win.releasedWhenClosed = NO;
-        win.minSize = NSMakeSize(680, 520);
+        win.minSize = NSMakeSize(780, 540);
         NSView *hosting = (__bridge_transfer NSView *)zu4_swift_create_spellbook_hosting_view();
         win.contentView = hosting;
         g_spellbookWindow = win;
     }
+}
+
+void zu4_macos_open_tome(void) {
+    ensureTomeWindowCreated();
+    zu4_swift_journal_refresh();
     zu4_swift_reference_refresh();
     [g_spellbookWindow makeKeyAndOrderFront:nil];
 }
 
+void zu4_macos_toggle_tome(void) {
+    if (g_spellbookWindow && g_spellbookWindow.isVisible && zu4_swift_tome_is_magic_chapter() == 0) {
+        [g_spellbookWindow orderOut:nil];
+        zu4_macos_return_focus_to_game();
+        return;
+    }
+    zu4_swift_tome_select_history();
+    zu4_macos_open_tome();
+}
+
+void zu4_macos_open_spellbook(void) {
+    zu4_swift_tome_select_grimoire();
+    zu4_macos_open_tome();
+}
+
 void zu4_macos_toggle_spellbook(void) {
-    if (g_spellbookWindow && g_spellbookWindow.isVisible) {
+    if (g_spellbookWindow && g_spellbookWindow.isVisible && zu4_swift_tome_is_magic_chapter() != 0) {
         [g_spellbookWindow orderOut:nil];
         zu4_macos_return_focus_to_game();
         return;
@@ -439,9 +570,7 @@ void zu4_macos_setup_ui(SDL_Window *window) {
     }
 
     if (!g_sidebarDivider) {
-        NSView *divider = [[NSView alloc] initWithFrame:NSZeroRect];
-        divider.wantsLayer = YES;
-        divider.layer.backgroundColor = [[NSColor separatorColor] CGColor];
+        Zu4SplitDividerView *divider = [[Zu4SplitDividerView alloc] initWithFrame:NSZeroRect];
         divider.autoresizingMask = NSViewMinXMargin | NSViewHeightSizable;
         g_sidebarDivider = divider;
         [content addSubview:g_sidebarDivider positioned:NSWindowAbove relativeTo:g_sidebarContainer];
@@ -477,7 +606,9 @@ void zu4_macos_setup_ui(SDL_Window *window) {
                 return event;
             }
 
-            if (inSidebar || inBottomBar) {
+            BOOL inDivider = g_sidebarVisible && g_sidebarDivider &&
+                             NSPointInRect(pt, g_sidebarDivider.frame);
+            if (inSidebar || inBottomBar || inDivider) {
                 return event;
             }
 
@@ -575,6 +706,12 @@ int zu4_macos_render_rects(SDL_Rect *srcRect, SDL_Rect *dstRect, int pixelWidth,
 int zu4_macos_text_input_active(void) {
     if (SDL_IsTextInputActive()) {
         SDL_StopTextInput();
+    }
+    if (g_suppressKeyUntilMs != 0) {
+        if (SDL_GetTicks64() < g_suppressKeyUntilMs) {
+            return 1;
+        }
+        g_suppressKeyUntilMs = 0;
     }
     if (!g_nsWindow) return 0;
     NSResponder *fr = g_nsWindow.firstResponder;

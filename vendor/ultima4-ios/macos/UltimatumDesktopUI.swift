@@ -254,36 +254,63 @@ final class UltimatumUiStateModel: ObservableObject {
     }
 }
 
+/// Retro-futurist workstation screen palette & typography for the live game window.
+/// Intentionally distinct from `BookTheme`, which belongs exclusively to the
+/// detached physical feelies (Tome, Grimoire, Field Notebook, Cloth Atlas).
+enum ScreenTheme {
+    static let bg          = Color(red: 0.055, green: 0.063, blue: 0.082)
+    static let bgSubtle    = Color(red: 0.084, green: 0.096, blue: 0.124)
+    static let rule        = Color.white.opacity(0.11)
+    static let ruleStrong  = Color.white.opacity(0.18)
+
+    static let inkPrimary  = Color(red: 0.91, green: 0.89, blue: 0.84)
+    static let inkMuted    = Color(red: 0.54, green: 0.58, blue: 0.65)
+    static let inkFaint    = Color(red: 0.36, green: 0.40, blue: 0.46)
+
+    static let amber       = Color(red: 0.89, green: 0.73, blue: 0.42)
+    static let cyan        = Color(red: 0.45, green: 0.82, blue: 0.78)
+    static let green       = Color(red: 0.44, green: 0.82, blue: 0.56)
+    static let red         = Color(red: 0.90, green: 0.45, blue: 0.42)
+
+    static func mono(_ size: CGFloat, weight: Font.Weight = .regular) -> Font {
+        .system(size: size, weight: weight, design: .monospaced)
+    }
+
+    static func prose(_ size: CGFloat = 14) -> Font {
+        .custom("Charter", size: size)
+    }
+
+    static func proseItalic(_ size: CGFloat = 12) -> Font {
+        .custom("Charter", size: size).italic()
+    }
+}
+
 struct KeycapActionButton: View {
     let keyLabel: String
     let title: String
     var prominent: Bool = false
     let action: () -> Void
+    @State private var hovered = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 5) {
-                Text(keyLabel)
-                    .font(.system(size: 10, weight: .bold, design: .monospaced))
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(prominent ? Color.white.opacity(0.22) : Color.secondary.opacity(0.22))
-                    .clipShape(RoundedRectangle(cornerRadius: 3))
+            HStack(spacing: 4) {
+                Text("[\(keyLabel)]")
+                    .font(ScreenTheme.mono(10.5, weight: .bold))
+                    .foregroundStyle(prominent ? ScreenTheme.cyan : ScreenTheme.amber)
                 Text(title)
-                    .font(.system(size: 11, weight: .medium))
+                    .font(ScreenTheme.mono(11, weight: prominent ? .semibold : .regular))
+                    .foregroundStyle(prominent ? ScreenTheme.inkPrimary : (hovered ? ScreenTheme.inkPrimary : ScreenTheme.inkPrimary.opacity(0.84)))
                     .lineLimit(1)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
-            .background(prominent ? Color.accentColor : Color(nsColor: .controlBackgroundColor))
-            .foregroundStyle(prominent ? Color.white : Color.primary)
-            .clipShape(RoundedRectangle(cornerRadius: 6))
-            .overlay(
-                RoundedRectangle(cornerRadius: 6)
-                    .stroke(prominent ? Color.accentColor : Color.secondary.opacity(0.28), lineWidth: 1)
-            )
+            .padding(.horizontal, 5)
+            .padding(.vertical, 3)
+            .background(hovered ? Color.white.opacity(0.06) : (prominent ? ScreenTheme.cyan.opacity(0.10) : Color.clear))
+            .clipShape(RoundedRectangle(cornerRadius: 3))
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .onHover { hovered = $0 }
     }
 }
 
@@ -330,60 +357,52 @@ struct UltimatumBottomBarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Divider()
+            Rectangle().fill(ScreenTheme.ruleStrong).frame(height: 1)
             statusStrip
-            Divider().opacity(0.4)
+            Rectangle().fill(ScreenTheme.rule).frame(height: 0.5)
             actionStrip
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(ScreenTheme.bg)
     }
 
     private var statusStrip: some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.hoverText.isEmpty ? "info.circle" : (model.hoverClickable ? "cursorarrow.click.2" : "eye"))
-                .font(.caption)
-                .foregroundStyle(model.hoverClickable ? Color.accentColor : Color.secondary)
+        HStack(spacing: 7) {
+            Text(model.hoverText.isEmpty ? "·" : (model.hoverClickable ? "▸" : "◦"))
+                .font(ScreenTheme.mono(11, weight: .bold))
+                .foregroundStyle(model.hoverClickable ? ScreenTheme.cyan : ScreenTheme.amber)
 
             Text(model.hoverText.isEmpty ? model.promptHint : model.hoverText)
-                .font(.caption)
-                .foregroundStyle(model.hoverText.isEmpty ? .secondary : .primary)
+                .font(ScreenTheme.mono(11, weight: .regular))
+                .foregroundStyle(model.hoverText.isEmpty ? ScreenTheme.inkMuted : ScreenTheme.inkPrimary)
                 .lineLimit(1)
                 .truncationMode(.tail)
 
             Spacer()
         }
         .padding(.horizontal, 12)
-        .frame(height: 26)
+        .frame(height: 24)
     }
 
     private var actionStrip: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
                     actionButtons
                 }
-                .padding(.vertical, 2)
+                .padding(.vertical, 1)
             }
 
             if isGameplayMode {
                 Button {
                     showAllCommands.toggle()
                 } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "keyboard")
-                            .font(.caption)
-                        Text("Commands")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 6)
-                            .stroke(Color.secondary.opacity(0.28), lineWidth: 1)
-                    )
+                    Text("[?] Keys")
+                        .font(ScreenTheme.mono(10.5, weight: .medium))
+                        .foregroundStyle(ScreenTheme.inkMuted)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 3)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .popover(isPresented: $showAllCommands, arrowEdge: .top) {
@@ -391,7 +410,7 @@ struct UltimatumBottomBarView: View {
                 }
             }
         }
-        .padding(.horizontal, 12)
+        .padding(.horizontal, 10)
         .frame(maxHeight: .infinity)
     }
 
@@ -721,23 +740,29 @@ struct UltimatumPartyStateView: View {
                     Text("Avatar").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary).frame(width: 44)
                 }
                 ForEach(model.virtues) { v in
-                    HStack {
-                        Text(v.name).font(.caption)
-                        Spacer()
-                        Image(systemName: v.hasRune ? "checkmark.circle.fill" : "circle")
-                            .font(.caption)
-                            .foregroundStyle(v.hasRune ? .green : .secondary.opacity(0.35))
-                            .frame(width: 38)
-                        Image(systemName: v.hasStone ? "diamond.fill" : "diamond")
-                            .font(.caption)
-                            .foregroundStyle(v.hasStone ? .cyan : .secondary.opacity(0.35))
-                            .frame(width: 44)
-                            .help(v.stoneName)
-                        Image(systemName: v.isAvatar ? "star.fill" : "star")
-                            .font(.caption)
-                            .foregroundStyle(v.isAvatar ? .yellow : .secondary.opacity(0.35))
-                            .frame(width: 44)
+                    Button {
+                        UltimatumTomeModel.shared.openVirtue(v.id)
+                    } label: {
+                        HStack {
+                            Text(v.name).font(.caption)
+                            Spacer()
+                            Image(systemName: v.hasRune ? "checkmark.circle.fill" : "circle")
+                                .font(.caption)
+                                .foregroundStyle(v.hasRune ? .green : .secondary.opacity(0.35))
+                                .frame(width: 38)
+                            Image(systemName: v.hasStone ? "diamond.fill" : "diamond")
+                                .font(.caption)
+                                .foregroundStyle(v.hasStone ? .cyan : .secondary.opacity(0.35))
+                                .frame(width: 44)
+                                .help(v.stoneName)
+                            Image(systemName: v.isAvatar ? "star.fill" : "star")
+                                .font(.caption)
+                                .foregroundStyle(v.isAvatar ? .yellow : .secondary.opacity(0.35))
+                                .frame(width: 44)
+                        }
+                        .contentShape(Rectangle())
                     }
+                    .buttonStyle(.plain)
                 }
             }
 
@@ -763,17 +788,22 @@ struct UltimatumPartyStateView: View {
                 .foregroundStyle(.secondary)
             LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                 ForEach(model.reagents) { r in
-                    HStack {
-                        Text(r.name).font(.caption).lineLimit(1)
-                        Spacer()
-                        Text("\(r.count)")
-                            .font(.caption.monospacedDigit().weight(.medium))
-                            .foregroundStyle(r.count > 0 ? .primary : .tertiary)
+                    Button {
+                        UltimatumTomeModel.shared.openHerbarium(herbId: r.id)
+                    } label: {
+                        HStack {
+                            Text(r.name).font(.caption).lineLimit(1)
+                            Spacer()
+                            Text("\(r.count)")
+                                .font(.caption.monospacedDigit().weight(.medium))
+                                .foregroundStyle(r.count > 0 ? .primary : .tertiary)
+                        }
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
-                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .buttonStyle(.plain)
                 }
             }
         }
@@ -803,19 +833,24 @@ struct UltimatumPartyStateView: View {
             } else {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 4) {
                     ForEach(prepared) { s in
-                        HStack(spacing: 4) {
-                            Text(s.letter)
-                                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                                .foregroundStyle(.secondary)
-                            Text(s.name).font(.caption).lineLimit(1)
-                            Spacer()
-                            Text("×\(s.count)")
-                                .font(.caption.monospacedDigit().weight(.semibold))
+                        Button {
+                            UltimatumTomeModel.shared.openGrimoire(spellId: s.id)
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(s.letter)
+                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                    .foregroundStyle(.secondary)
+                                Text(s.name).font(.caption).lineLimit(1)
+                                Spacer()
+                                Text("×\(s.count)")
+                                    .font(.caption.monospacedDigit().weight(.semibold))
+                            }
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 3)
+                            .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
+                            .clipShape(RoundedRectangle(cornerRadius: 4))
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color(nsColor: .windowBackgroundColor).opacity(0.45))
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .buttonStyle(.plain)
                     }
                 }
             }

@@ -74,6 +74,7 @@ CXXSRCS := \
 	src/death.cpp \
 	src/desktop_journal.cpp \
 	src/desktop_ui.cpp \
+	src/dialogue_patches.cpp \
 	src/dialogueloader.cpp \
 	src/dialogueloader_hw.cpp \
 	src/dialogueloader_lb.cpp \
@@ -124,7 +125,8 @@ SWIFTSRCS := \
 	macos/UltimatumJournalView.swift \
 	macos/UltimatumDesktopUI.swift \
 	macos/UltimatumCodexView.swift \
-	macos/UltimatumReferenceViews.swift
+	macos/UltimatumReferenceViews.swift \
+	macos/UltimatumTomeView.swift
 
 COBJS := $(addprefix $(OBJ_DIR)/,$(CSRCS:.c=.o))
 CXXOBJS := $(addprefix $(OBJ_DIR)/,$(CXXSRCS:.cpp=.o))

@@ -12,8 +12,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
+#include <map>
 #include <set>
 #include <sstream>
 #include <string>
@@ -158,6 +160,7 @@ static const AskConceptSpec kAskConcepts[] = {
     { "rune",         "Rune",         "Quest",   "rune",       true  },
     { "mantra",       "Mantra",       "Quest",   "mantra",     true  },
     { "shrine",       "Shrine",       "Quest",   "shrine",     true  },
+    { "moon",         "Moongates",    "Quest",   "moongate",   true  },
     { "stone",        "Stone",        "Quest",   "stone",      false },
     { "bell",         "Bell",         "Quest",   "bell",       false },
     { "book",         "Book",         "Quest",   "book",       false },
@@ -218,6 +221,33 @@ int g_grimoireMode = 0; // 0 = Manual-Faithful, 1 = Alchemist Hard Mode, 2 = Ope
 std::string g_grimoireSaveDir;
 std::vector<uint8_t> g_grimoireFailed[26];
 std::string g_grimoireNotes[26];
+
+struct ReagentShopRecord {
+    std::string place;
+    std::string vendor;
+    int price; // 0 = seen on shelf (price not yet asked), >0 = exact gold price quoted
+};
+
+struct ReagentHarvestRecord {
+    int x;
+    int y;
+    std::string label;
+};
+
+struct TradeItemRecord {
+    int category; // 0=Weapon, 1=Armour, 2=Guild, 3=Food, 4=Inn, 5=Stables, 6=Healer
+    std::string item;
+    std::string place;
+    std::string shop;
+    int price; // 0 = seen on shelf/offered, >0 = quoted gp
+};
+
+std::vector<ReagentShopRecord> g_reagentShops[8];
+std::vector<ReagentHarvestRecord> g_reagentHarvests[8];
+std::string g_reagentNotes[8];
+std::map<std::string, std::string> g_vendorOwnerByPlace;
+std::vector<TradeItemRecord> g_tradeItems;
+std::map<std::pair<std::string, int>, std::string> g_shopNameByPlaceCat;
 
 static const char *const kGrimoireSpellExertion[26] = {
     "Trivial",        // A Awaken (5)
@@ -406,6 +436,612 @@ void saveGrimoireFile(const std::string &saveDirectory) {
             out << "N " << s << " " << std::quoted(g_grimoireNotes[s]) << "\n";
         }
     }
+    for (int r = 0; r < 8; ++r) {
+        for (const auto &sh : g_reagentShops[r]) {
+            out << "S " << r << " " << sh.price << " "
+                << std::quoted(sh.place) << " " << std::quoted(sh.vendor) << "\n";
+        }
+        for (const auto &hv : g_reagentHarvests[r]) {
+            out << "H " << r << " " << hv.x << " " << hv.y << " "
+                << std::quoted(hv.label) << "\n";
+        }
+        if (!g_reagentNotes[r].empty()) {
+            out << "R " << r << " " << std::quoted(g_reagentNotes[r]) << "\n";
+        }
+    }
+    for (const auto &tr : g_tradeItems) {
+        out << "T " << tr.category << " " << tr.price << " "
+            << std::quoted(tr.item) << " " << std::quoted(tr.place) << " "
+            << std::quoted(tr.shop) << "\n";
+    }
+}
+
+void sortReagentShops(int r) {
+    if (r < 0 || r >= 8) return;
+    auto &list = g_reagentShops[r];
+    std::sort(list.begin(), list.end(), [](const ReagentShopRecord &a, const ReagentShopRecord &b) {
+        bool aPriced = a.price > 0;
+        bool bPriced = b.price > 0;
+        if (aPriced != bPriced) return aPriced; // priced quotes first
+        if (aPriced && a.price != b.price) return a.price < b.price; // cheapest first
+        return a.place < b.place;
+    });
+}
+
+bool upsertReagentShop(int r, const std::string &place, const std::string &vendor, int price) {
+    if (r < 0 || r >= 8 || place.empty()) return false;
+    auto &list = g_reagentShops[r];
+    for (auto &rec : list) {
+        if (rec.place == place) {
+            bool changed = false;
+            if (!vendor.empty() && rec.vendor != vendor) {
+                rec.vendor = vendor;
+                changed = true;
+            }
+            if (price > 0 && rec.price != price) {
+                rec.price = price;
+                changed = true;
+            }
+            if (changed) sortReagentShops(r);
+            return changed;
+        }
+    }
+    list.push_back({place, vendor, price});
+    sortReagentShops(r);
+    return true;
+}
+
+static const char *const kReagentNamePatterns[8] = {
+    "sulfurous ash",
+    "ginseng",
+    "garlic",
+    "spider silk",
+    "blood moss",
+    "black pearl",
+    "nightshade",
+    "mandrake"
+};
+
+int tradeItemRank(int category, const std::string &item) {
+    static const char *const kWeapons[] = {
+        "Staff", "Dagger", "Sling", "Mace", "Axe", "Sword", "Bow",
+        "Crossbow", "Flaming Oil", "Halberd", "Magic Axe", "Magic Sword",
+        "Magic Bow", "Magic Wand"
+    };
+    static const char *const kArmour[] = {
+        "Cloth", "Leather", "Chain Mail", "Plate Mail", "Magic Chain", "Magic Plate"
+    };
+    static const char *const kGuild[] = {
+        "Torches (x5)", "Magic Gems (x5)", "Magic Keys (x6)", "Sextant"
+    };
+    if (category == 0) {
+        for (int i = 0; i < (int)(sizeof(kWeapons) / sizeof(kWeapons[0])); ++i) {
+            if (item == kWeapons[i]) return i;
+        }
+    } else if (category == 1) {
+        for (int i = 0; i < (int)(sizeof(kArmour) / sizeof(kArmour[0])); ++i) {
+            if (item == kArmour[i]) return i;
+        }
+    } else if (category == 2) {
+        for (int i = 0; i < (int)(sizeof(kGuild) / sizeof(kGuild[0])); ++i) {
+            if (item == kGuild[i]) return i;
+        }
+    }
+    return 99;
+}
+
+void sortTradeItems() {
+    std::sort(g_tradeItems.begin(), g_tradeItems.end(),
+              [](const TradeItemRecord &a, const TradeItemRecord &b) {
+        if (a.category != b.category) return a.category < b.category;
+        int ra = tradeItemRank(a.category, a.item);
+        int rb = tradeItemRank(b.category, b.item);
+        if (ra != rb) return ra < rb;
+        if (a.item != b.item) return a.item < b.item;
+        bool aPriced = a.price > 0;
+        bool bPriced = b.price > 0;
+        if (aPriced != bPriced) return aPriced;
+        if (aPriced && a.price != b.price) return a.price < b.price;
+        return a.place < b.place;
+    });
+}
+
+bool upsertTradeItem(int category,
+                     const std::string &item,
+                     const std::string &place,
+                     const std::string &shop,
+                     int price) {
+    if (category < 0 || category > 6 || item.empty() || place.empty()) return false;
+    std::string resolvedShop = shop;
+    if (resolvedShop.empty()) {
+        auto it = g_shopNameByPlaceCat.find({place, category});
+        if (it != g_shopNameByPlaceCat.end()) resolvedShop = it->second;
+    } else {
+        g_shopNameByPlaceCat[{place, category}] = resolvedShop;
+    }
+    for (auto &rec : g_tradeItems) {
+        if (rec.category == category && rec.item == item && rec.place == place) {
+            bool changed = false;
+            if (!resolvedShop.empty() && rec.shop != resolvedShop) {
+                rec.shop = resolvedShop;
+                changed = true;
+            }
+            if (price > 0 && rec.price != price) {
+                rec.price = price;
+                changed = true;
+            }
+            if (changed) sortTradeItems();
+            return changed;
+        }
+    }
+    g_tradeItems.push_back({category, item, place, resolvedShop, price});
+    sortTradeItems();
+    return true;
+}
+
+bool backfillTradeShopName(int category, const std::string &place, const std::string &shop) {
+    if (shop.empty() || place.empty()) return false;
+    g_shopNameByPlaceCat[{place, category}] = shop;
+    bool changed = false;
+    for (auto &rec : g_tradeItems) {
+        if (rec.category == category && rec.place == place && rec.shop.empty()) {
+            rec.shop = shop;
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+std::string extractShopNameFromRaw(const std::string &rawText, const char *markerLower) {
+    std::string rawLower = rawText;
+    std::transform(rawLower.begin(), rawLower.end(), rawLower.begin(),
+                   [](unsigned char ch) { return (char)std::tolower(ch); });
+    size_t pos = rawLower.find(markerLower);
+    if (pos == std::string::npos) return "";
+    size_t i = pos + std::strlen(markerLower);
+    // Skip spaces/tabs and at most one newline (handles "Welcome to\n{name}")
+    bool skippedNl = false;
+    while (i < rawText.size()) {
+        char ch = rawText[i];
+        if (ch == ' ' || ch == '\t' || ch == '\r') {
+            ++i;
+        } else if (ch == '\n' && !skippedNl) {
+            skippedNl = true;
+            ++i;
+        } else {
+            break;
+        }
+    }
+    size_t start = i;
+    while (i < rawText.size() && rawText[i] != '\n' && rawText[i] != '\r' && rawText[i] != '.') {
+        ++i;
+    }
+    std::string name;
+    bool lastSpace = false;
+    for (size_t k = start; k < i; ++k) {
+        unsigned char ch = (unsigned char)rawText[k];
+        if (ch == ' ' || ch == '\t') {
+            if (!lastSpace && !name.empty()) {
+                name += ' ';
+                lastSpace = true;
+            }
+        } else if (ch >= 32 && ch < 127) {
+            name += (char)ch;
+            lastSpace = false;
+        }
+    }
+    while (!name.empty() && name.back() == ' ') name.pop_back();
+
+    // Fallback when TopicJournal reflowed newlines into single spaces:
+    // trim before " i am ", " like to see ", or "<Owner> says:"
+    std::string nameLow = name;
+    std::transform(nameLow.begin(), nameLow.end(), nameLow.begin(),
+                   [](unsigned char ch) { return (char)std::tolower(ch); });
+    size_t cut = std::string::npos;
+    size_t pIam = nameLow.find(" i am ");
+    if (pIam != std::string::npos) cut = std::min(cut, pIam);
+    size_t pLike = nameLow.find(" like to see ");
+    if (pLike != std::string::npos) cut = std::min(cut, pLike);
+    size_t pSays = nameLow.find(" says:");
+    if (pSays != std::string::npos) {
+        // Drop the owner token immediately preceding " says:"
+        size_t ownerStart = nameLow.rfind(' ', pSays > 0 ? pSays - 1 : 0);
+        if (ownerStart != std::string::npos) {
+            cut = std::min(cut, ownerStart);
+        }
+    }
+    if (cut != std::string::npos) {
+        name = name.substr(0, cut);
+        while (!name.empty() && name.back() == ' ') name.pop_back();
+    }
+    if (name.size() > 40) return "";
+    return name;
+}
+
+int extractGoldPriceNear(const std::string &low, size_t startPos, size_t maxWindow) {
+    size_t endPos = std::min(low.size(), startPos + maxWindow);
+    size_t i = startPos;
+    while (i < endPos) {
+        if (std::isdigit((unsigned char)low[i])) {
+            int val = 0;
+            size_t p = i;
+            while (p < endPos && std::isdigit((unsigned char)low[p])) {
+                val = val * 10 + (low[p] - '0');
+                ++p;
+            }
+            size_t q = p;
+            if (q < low.size() && low[q] == ' ') ++q;
+            bool isGold =
+                (q + 2 <= low.size() && low.compare(q, 2, "gp") == 0) ||
+                (q + 4 <= low.size() && low.compare(q, 4, "g.p.") == 0) ||
+                (q + 4 <= low.size() && low.compare(q, 4, "gold") == 0);
+            if (val > 0 && isGold) return val;
+            i = p;
+        } else {
+            ++i;
+        }
+    }
+    return 0;
+}
+
+bool observeTradeTextInternal(const std::string &rawText,
+                              const std::string &low,
+                              const std::string &place) {
+    bool changed = false;
+
+    // 1. Capture shop names from greetings (separate frame from shelf/quotes)
+    if (low.find("welcome to") != std::string::npos) {
+        std::string shop = extractShopNameFromRaw(rawText, "welcome to");
+        if (!shop.empty()) {
+            if (low.find("art thou here to buy or sell") != std::string::npos) {
+                if (backfillTradeShopName(0, place, shop)) changed = true;
+            } else if (low.find("want to buy or sell") != std::string::npos) {
+                if (backfillTradeShopName(1, place, shop)) changed = true;
+            } else if (low.find("like to see my goods") != std::string::npos ||
+                       low.find("avast ye mate") != std::string::npos) {
+                if (backfillTradeShopName(2, place, shop)) changed = true;
+            } else if (low.find("interest you in some rations") != std::string::npos ||
+                       low.find("good day, and welcome friend") != std::string::npos) {
+                if (upsertTradeItem(3, "Rations (x25)", place, shop, 0)) changed = true;
+            } else if (low.find("need of lodging") != std::string::npos) {
+                if (upsertTradeItem(4, "Lodging", place, shop, 0)) changed = true;
+            }
+        }
+    }
+    if (low.find("welcome unto") != std::string::npos &&
+        low.find("peace and joy be with you") != std::string::npos) {
+        std::string shop = extractShopNameFromRaw(rawText, "welcome unto");
+        if (upsertTradeItem(6, "Healer", place, shop, 0)) changed = true;
+    }
+
+    // 2. Weapons shelf listings ("We Have: B-Staff ...")
+    if (low.find("we have:") != std::string::npos) {
+        struct ShelfEntry { const char *tok; const char *name; };
+        static const ShelfEntry kWeaponShelf[] = {
+            { "b-staff",       "Staff" },
+            { "c-dagger",      "Dagger" },
+            { "d-sling",       "Sling" },
+            { "e-mace",        "Mace" },
+            { "f-axe",         "Axe" },
+            { "g-sword",       "Sword" },
+            { "h-bow",         "Bow" },
+            { "i-crossbow",    "Crossbow" },
+            { "j-flaming oil", "Flaming Oil" },
+            { "k-halberd",     "Halberd" },
+            { "l-magic axe",   "Magic Axe" },
+            { "m-magic sword", "Magic Sword" },
+            { "n-magic bow",   "Magic Bow" },
+            { "o-magic wand",  "Magic Wand" }
+        };
+        for (const auto &e : kWeaponShelf) {
+            if (low.find(e.tok) != std::string::npos) {
+                if (upsertTradeItem(0, e.name, place, "", 0)) changed = true;
+            }
+        }
+    }
+
+    // 3. Weapons price quotes (tell_about)
+    {
+        struct QuoteRule { const char *needle; const char *name; };
+        static const QuoteRule kWeaponQuotes[] = {
+            { "staff makers",                "Staff" },
+            { "deadly of daggers",           "Dagger" },
+            { "slings are made",             "Sling" },
+            { "maces have a hardened",       "Mace" },
+            { "workmanship on this axe",     "Axe" },
+            { "dread of thy foes",           "Sword" },
+            { "bows are made of finest yew", "Bow" },
+            { "crossbows made by iolo",      "Crossbow" },
+            { "flasks of oil",               "Flaming Oil" },
+            { "halberd is a mighty",         "Halberd" },
+            { "magical axe can be thrown",   "Magic Axe" },
+            { "magical swords such as these","Magic Sword" },
+            { "magical bow will keep",       "Magic Bow" },
+            { "magic wand casts mighty",     "Magic Wand" }
+        };
+        for (const auto &q : kWeaponQuotes) {
+            size_t pos = low.find(q.needle);
+            if (pos != std::string::npos) {
+                int price = extractGoldPriceNear(low, pos, 140);
+                if (price > 0 && upsertTradeItem(0, q.name, place, "", price)) changed = true;
+            }
+        }
+    }
+
+    // 4. Armour shelf listings ("We've got: B Cloth ...")
+    if (low.find("we've got:") != std::string::npos) {
+        struct ShelfEntry { const char *tok; const char *name; };
+        static const ShelfEntry kArmourShelf[] = {
+            { "b cloth",       "Cloth" },
+            { "c leather",     "Leather" },
+            { "d chain mail",  "Chain Mail" },
+            { "e plate mail",  "Plate Mail" },
+            { "f magic chain", "Magic Chain" },
+            { "g magic plate", "Magic Plate" }
+        };
+        for (const auto &e : kArmourShelf) {
+            if (low.find(e.tok) != std::string::npos) {
+                if (upsertTradeItem(1, e.name, place, "", 0)) changed = true;
+            }
+        }
+    }
+
+    // 5. Armour price quotes (note literal "Chail Mail" typo in vanilla vendorScript.xml)
+    {
+        struct QuoteRule { const char *needle; const char *name; };
+        static const QuoteRule kArmourQuotes[] = {
+            { "cloth armour is good",           "Cloth" },
+            { "leather armour is both",         "Leather" },
+            { "chail mail is the armour",       "Chain Mail" },
+            { "chain mail is the armour",       "Chain Mail" },
+            { "full plate armour is the ultimate", "Plate Mail" },
+            { "this chain sells for",           "Magic Chain" },
+            { "magic plate armour is the best", "Magic Plate" }
+        };
+        for (const auto &q : kArmourQuotes) {
+            size_t pos = low.find(q.needle);
+            if (pos != std::string::npos) {
+                int price = extractGoldPriceNear(low, pos, 140);
+                if (price > 0 && upsertTradeItem(1, q.name, place, "", price)) changed = true;
+            }
+        }
+    }
+
+    // 6. Guild shelf listings & price quotes (Sextant is hidden and recorded ONLY when asked)
+    if (low.find("ya see i gots:") != std::string::npos) {
+        if (low.find("a-torches") != std::string::npos &&
+            upsertTradeItem(2, "Torches (x5)", place, "", 0)) changed = true;
+        if (low.find("b-magic gems") != std::string::npos &&
+            upsertTradeItem(2, "Magic Gems (x5)", place, "", 0)) changed = true;
+        if (low.find("c-magic keys") != std::string::npos &&
+            upsertTradeItem(2, "Magic Keys (x6)", place, "", 0)) changed = true;
+    }
+    {
+        size_t pos = low.find("long lasting torches");
+        if (pos != std::string::npos) {
+            int price = extractGoldPriceNear(low, pos, 80);
+            if (price > 0 && upsertTradeItem(2, "Torches (x5)", place, "", price)) changed = true;
+        }
+        pos = low.find("magical mapping gems");
+        if (pos != std::string::npos) {
+            int price = extractGoldPriceNear(low, pos, 80);
+            if (price > 0 && upsertTradeItem(2, "Magic Gems (x5)", place, "", price)) changed = true;
+        }
+        pos = low.find("magical keys, 1 use each");
+        if (pos != std::string::npos) {
+            int price = extractGoldPriceNear(low, pos, 80);
+            if (price > 0 && upsertTradeItem(2, "Magic Keys (x6)", place, "", price)) changed = true;
+        }
+        pos = low.find("ya want a sextant");
+        if (pos != std::string::npos) {
+            int price = extractGoldPriceNear(low, pos, 120);
+            if (price > 0 && upsertTradeItem(2, "Sextant", place, "", price)) changed = true;
+        }
+    }
+
+    // 7. Food rations quote
+    {
+        size_t pos = low.find("best adventure rations");
+        if (pos != std::string::npos) {
+            int price = extractGoldPriceNear(low, pos, 80);
+            if (price > 0 && upsertTradeItem(3, "Rations (x25)", place, "", price)) changed = true;
+        }
+    }
+
+    // 8. Inn lodging quotes
+    {
+        size_t pos = low.find("for 30, 60 and 90 gp");
+        if (pos != std::string::npos) {
+            if (upsertTradeItem(4, "Lodging", place, "", 30)) changed = true;
+        } else {
+            static const char *const kInnMarkers[] = {
+                "room with 2 beds that rents for",
+                "modest sized room with 1 bed for",
+                "secure room of modest size",
+                "single bed room with a back door for",
+                "wish to stay it costs",
+                "cot over there"
+            };
+            for (const char *marker : kInnMarkers) {
+                pos = low.find(marker);
+                if (pos != std::string::npos) {
+                    int price = extractGoldPriceNear(low, pos, 100);
+                    if (price > 0 && upsertTradeItem(4, "Lodging", place, "", price)) changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // 9. Stables (Horses)
+    if (low.find("interest thee in horses") != std::string::npos) {
+        if (upsertTradeItem(5, "Horses", place, "Stables", 0)) changed = true;
+    }
+    {
+        size_t pos = low.find("thou can have the best");
+        if (pos != std::string::npos) {
+            size_t searchStart = (pos > 30) ? (pos - 30) : 0;
+            int price = extractGoldPriceNear(low, searchStart, 60);
+            if (price > 0 && upsertTradeItem(5, "Horses", place, "Stables", price)) changed = true;
+        }
+    }
+
+    return changed;
+}
+
+bool observeVendorTextInternal(const std::string &rawText, const std::string &place) {
+    if (rawText.empty() || place.empty()) return false;
+    std::string clean;
+    clean.reserve(rawText.size());
+    bool lastSpace = false;
+    for (unsigned char ch : rawText) {
+        if (ch == '\r' || ch == '\n' || ch == '\t' || ch == ' ') {
+            if (!lastSpace && !clean.empty()) {
+                clean += ' ';
+                lastSpace = true;
+            }
+        } else if (ch >= 32 && ch < 127) {
+            clean += (char)ch;
+            lastSpace = false;
+        }
+    }
+    std::string low = clean;
+    std::transform(low.begin(), low.end(), low.begin(),
+                   [](unsigned char ch) { return (char)std::tolower(ch); });
+
+    bool changed = observeTradeTextInternal(rawText, low, place);
+
+    // Only treat text as a reagent apothecary if it actually mentions reagents or quotes a reagent sale.
+    bool looksLikeApothecary =
+        (low.find("reagent") != std::string::npos) ||
+        (low.find("we sell ") != std::string::npos) ||
+        (low.find("a-sulfurous ash") != std::string::npos) ||
+        (low.find("b-ginseng") != std::string::npos);
+    if (!looksLikeApothecary) return changed;
+
+    // Extract vendor name if "I am <Name>" appears in the greeting.
+    std::string vendor = g_vendorOwnerByPlace[place];
+    size_t iamPos = low.find("i am ");
+    if (iamPos != std::string::npos) {
+        size_t nameStart = iamPos + 5;
+        size_t nameEnd = nameStart;
+        while (nameEnd < clean.size() &&
+               (std::isalpha((unsigned char)clean[nameEnd]) || clean[nameEnd] == '\'')) {
+            ++nameEnd;
+        }
+        if (nameEnd > nameStart) {
+            std::string extracted = clean.substr(nameStart, nameEnd - nameStart);
+            if (extracted != "in" && extracted != "not" && extracted != "here") {
+                vendor = extracted;
+                g_vendorOwnerByPlace[place] = vendor;
+            }
+        }
+    }
+
+    // 1. Check shelf inventory listings: "A-Sulfurous Ash", "B-Ginseng", etc.
+    static const char *const kShelfTokens[6] = {
+        "a-sulfurous ash", "b-ginseng", "c-garlic",
+        "d-spider silk", "e-blood moss", "f-black pearl"
+    };
+    for (int r = 0; r < 6; ++r) {
+        if (low.find(kShelfTokens[r]) != std::string::npos) {
+            if (upsertReagentShop(r, place, vendor, 0)) changed = true;
+        }
+    }
+
+    // 2. Scan all "we sell <Reagent> for <N>gp" quotes in the text.
+    size_t searchPos = 0;
+    while (true) {
+        size_t sellPos = low.find("we sell ", searchPos);
+        if (sellPos == std::string::npos) break;
+        size_t afterSell = sellPos + 8;
+        searchPos = afterSell;
+
+        int matchedReag = -1;
+        size_t afterName = afterSell;
+        for (int r = 0; r < 8; ++r) {
+            std::string pat = kReagentNamePatterns[r];
+            if (low.compare(afterSell, pat.size(), pat) == 0) {
+                matchedReag = r;
+                afterName = afterSell + pat.size();
+                break;
+            }
+        }
+        if (matchedReag < 0) continue;
+
+        size_t forPos = low.find(" for ", afterName);
+        if (forPos == std::string::npos || forPos > afterName + 24) continue;
+        size_t numPos = forPos + 5;
+        while (numPos < low.size() && low[numPos] == ' ') ++numPos;
+        int price = 0;
+        size_t p = numPos;
+        while (p < low.size() && std::isdigit((unsigned char)low[p])) {
+            price = price * 10 + (low[p] - '0');
+            ++p;
+        }
+        if (price > 0 && p < low.size() && low.compare(p, 2, "gp") == 0) {
+            if (upsertReagentShop(matchedReag, place, vendor, price)) changed = true;
+        }
+    }
+
+    // Backfill vendor name onto any existing records at this place if we just learned it.
+    if (!vendor.empty()) {
+        for (int r = 0; r < 8; ++r) {
+            for (auto &rec : g_reagentShops[r]) {
+                if (rec.place == place && rec.vendor.empty()) {
+                    rec.vendor = vendor;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    return changed;
+}
+
+std::string formatHarvestLocationLabel(int x, int y) {
+    char latA = (char)('A' + (((y / 16) % 16 + 16) % 16));
+    char latB = (char)('A' + ((y % 16 + 16) % 16));
+    char lonA = (char)('A' + (((x / 16) % 16 + 16) % 16));
+    char lonB = (char)('A' + ((x % 16 + 16) % 16));
+
+    // Identify nearest known public region from Britannia's geography strictly from (x, y)
+    struct RegionRef { const char *name; int rx; int ry; };
+    static const RegionRef kRegions[] = {
+        { "near Spiritwood",     46, 149 },
+        { "Bloody Plains",      182,  54 },
+        { "Fens of the Dead",   100, 165 },
+        { "near Vesper",        201,  59 },
+        { "near Minoc",         159,  20 },
+        { "near Trinsic",       106, 184 },
+        { "near Paws",           98, 145 },
+        { "near Britain",        82, 106 },
+        { "near Yew",            58,  43 },
+        { "near Jhelom",         36, 222 },
+        { "near Skara Brae",     22, 128 },
+        { "near Moonglow",      232, 135 },
+        { "near Magincia",      187, 169 }
+    };
+    const char *nearest = "Britannia";
+    int bestD2 = 1000000;
+    for (const auto &rg : kRegions) {
+        int dx = x - rg.rx;
+        int dy = y - rg.ry;
+        if (dx > 128) dx -= 256;
+        if (dx < -128) dx += 256;
+        if (dy > 128) dy -= 256;
+        if (dy < -128) dy += 256;
+        int d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+            bestD2 = d2;
+            nearest = rg.name;
+        }
+    }
+
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), "Lat %c'%c\" Long %c'%c\" (%s) · Twin New Moons",
+                  latA, latB, lonA, lonB, nearest);
+    return std::string(buf);
 }
 
 struct DeedDef {
@@ -643,6 +1279,7 @@ bool zu4_codex_is_quest_clue(const std::string &text,
         "skull", "mandrake", "nightshade", "altar", "three part", "three-part",
         "key of 3", "word of passage", "syllable", "codex", "abyss", "axiom",
         "wheel", "balloon", "sextant", "mystic", "horn", "moongate", "gate spell",
+        "trammel", "felucca",
         "deceit", "despise", "destard", "wrong", "covetous", "shame", "hythloth",
         "lat-", "long-", "latitude", "longitude", "pub", "tavern", "barkeep",
         "avatar", "principle", "beh...", "'ahm'", "'mu'", "'ra'", "'cah'",
@@ -1042,6 +1679,17 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
 
     // 5. Populate discovered deeds per virtue
     rebuildVirtueDeeds();
+
+    // 6. Retroactively gather any reagent shop prices witnessed in TopicJournal passages
+    bool discoveredShops = false;
+    for (const auto &p : journal.history()) {
+        if (observeVendorTextInternal(p.text, p.place)) {
+            discoveredShops = true;
+        }
+    }
+    if (discoveredShops) {
+        saveGrimoireFile("");
+    }
 }
 
 void zu4_codex_load_deeds(const std::string &saveDirectory) {
@@ -1072,6 +1720,14 @@ void zu4_grimoire_load(const std::string &saveDirectory) {
         g_grimoireFailed[s].clear();
         g_grimoireNotes[s].clear();
     }
+    for (int r = 0; r < 8; ++r) {
+        g_reagentShops[r].clear();
+        g_reagentHarvests[r].clear();
+        g_reagentNotes[r].clear();
+    }
+    g_vendorOwnerByPlace.clear();
+    g_tradeItems.clear();
+    g_shopNameByPlaceCat.clear();
     if (!saveDirectory.empty()) {
         std::ifstream in(saveDirectory + kGrimoireFilename);
         std::string header;
@@ -1106,6 +1762,38 @@ void zu4_grimoire_load(const std::string &saveDirectory) {
                     if ((iss >> s >> std::quoted(note)) && s >= 0 && s < 26) {
                         g_grimoireNotes[s] = note;
                     }
+                } else if (tag == 'S') {
+                    int r = -1;
+                    int price = 0;
+                    std::string place, vendor;
+                    if ((iss >> r >> price >> std::quoted(place) >> std::quoted(vendor)) &&
+                        r >= 0 && r < 8 && price >= 0 && !place.empty()) {
+                        upsertReagentShop(r, place, vendor, price);
+                        if (!vendor.empty()) g_vendorOwnerByPlace[place] = vendor;
+                    }
+                } else if (tag == 'H') {
+                    int r = -1, x = 0, y = 0;
+                    std::string label;
+                    if ((iss >> r >> x >> y >> std::quoted(label)) && r >= 0 && r < 8) {
+                        bool dup = false;
+                        for (const auto &hv : g_reagentHarvests[r]) {
+                            if (hv.x == x && hv.y == y) { dup = true; break; }
+                        }
+                        if (!dup) g_reagentHarvests[r].push_back({x, y, label});
+                    }
+                } else if (tag == 'R') {
+                    int r = -1;
+                    std::string note;
+                    if ((iss >> r >> std::quoted(note)) && r >= 0 && r < 8) {
+                        g_reagentNotes[r] = note;
+                    }
+                } else if (tag == 'T') {
+                    int cat = -1, price = 0;
+                    std::string item, place, shop;
+                    if ((iss >> cat >> price >> std::quoted(item) >> std::quoted(place) >> std::quoted(shop)) &&
+                        cat >= 0 && cat <= 6 && price >= 0 && !item.empty() && !place.empty()) {
+                        upsertTradeItem(cat, item, place, shop, price);
+                    }
                 }
             }
         }
@@ -1128,6 +1816,14 @@ void zu4_grimoire_reset(const std::string &saveDirectory) {
         g_grimoireFailed[s].clear();
         g_grimoireNotes[s].clear();
     }
+    for (int r = 0; r < 8; ++r) {
+        g_reagentShops[r].clear();
+        g_reagentHarvests[r].clear();
+        g_reagentNotes[r].clear();
+    }
+    g_vendorOwnerByPlace.clear();
+    g_tradeItems.clear();
+    g_shopNameByPlaceCat.clear();
     saveGrimoireFile(saveDirectory);
 }
 
@@ -1154,6 +1850,29 @@ void zu4_grimoire_record_cast(int spellIndex, const std::string &saveDirectory) 
         g_grimoireCastMask |= bit;
         saveGrimoireFile(saveDirectory);
     }
+}
+
+bool zu4_grimoire_observe_vendor_text(const std::string &text,
+                                      const std::string &place,
+                                      const std::string &saveDirectory) {
+    if (observeVendorTextInternal(text, place)) {
+        saveGrimoireFile(saveDirectory);
+        return true;
+    }
+    return false;
+}
+
+bool zu4_grimoire_record_harvest(int reagentIndex,
+                                 int x,
+                                 int y,
+                                 const std::string &saveDirectory) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return false;
+    for (const auto &hv : g_reagentHarvests[reagentIndex]) {
+        if (hv.x == x && hv.y == y) return false;
+    }
+    g_reagentHarvests[reagentIndex].push_back({x, y, formatHarvestLocationLabel(x, y)});
+    saveGrimoireFile(saveDirectory);
+    return true;
 }
 
 bool zu4_codex_record_karma_action(int karmaAction,
@@ -1439,6 +2158,62 @@ const char *zu4_grimoire_reagent_essence(int reagentIndex) {
 const char *zu4_grimoire_reagent_lore(int reagentIndex) {
     if (reagentIndex < 0 || reagentIndex >= 8) return "";
     return kReagentLore[reagentIndex];
+}
+
+int zu4_grimoire_reagent_shop_count(int reagentIndex) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return 0;
+    return (int)g_reagentShops[reagentIndex].size();
+}
+
+int zu4_grimoire_reagent_shop_at(int reagentIndex, int idx, Zu4ReagentShop *out) {
+    if (!out || reagentIndex < 0 || reagentIndex >= 8) return 0;
+    const auto &list = g_reagentShops[reagentIndex];
+    if (idx < 0 || idx >= (int)list.size()) return 0;
+    out->place = list[idx].place.c_str();
+    out->vendor = list[idx].vendor.c_str();
+    out->price = list[idx].price;
+    return 1;
+}
+
+int zu4_grimoire_reagent_harvest_count(int reagentIndex) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return 0;
+    return (int)g_reagentHarvests[reagentIndex].size();
+}
+
+int zu4_grimoire_reagent_harvest_at(int reagentIndex, int idx, Zu4ReagentHarvest *out) {
+    if (!out || reagentIndex < 0 || reagentIndex >= 8) return 0;
+    const auto &list = g_reagentHarvests[reagentIndex];
+    if (idx < 0 || idx >= (int)list.size()) return 0;
+    out->x = list[idx].x;
+    out->y = list[idx].y;
+    out->label = list[idx].label.c_str();
+    return 1;
+}
+
+const char *zu4_grimoire_reagent_note(int reagentIndex) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return "";
+    return g_reagentNotes[reagentIndex].c_str();
+}
+
+void zu4_grimoire_set_reagent_note(int reagentIndex, const char *note) {
+    if (reagentIndex < 0 || reagentIndex >= 8) return;
+    g_reagentNotes[reagentIndex] = note ? note : "";
+    saveGrimoireFile("");
+}
+
+int zu4_codex_trade_count(void) {
+    return (int)g_tradeItems.size();
+}
+
+int zu4_codex_trade_at(int idx, Zu4TradeItem *out) {
+    if (!out || idx < 0 || idx >= (int)g_tradeItems.size()) return 0;
+    const auto &tr = g_tradeItems[idx];
+    out->category = tr.category;
+    out->item = tr.item.c_str();
+    out->place = tr.place.c_str();
+    out->shop = tr.shop.c_str();
+    out->price = tr.price;
+    return 1;
 }
 
 } // extern "C"

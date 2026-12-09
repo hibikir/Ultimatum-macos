@@ -29,7 +29,7 @@ set(ZU4_CXX_SRCS
     src/annotation.cpp src/aura.cpp src/camp.cpp src/cheat.cpp src/city.cpp
     src/codex.cpp src/combat.cpp src/config.cpp src/controller.cpp
     src/topicjournal.cpp src/journal_notebook.cpp src/mobile_map_pins.cpp src/mobile_map_discoveries.cpp src/mobile_dungeon_exploration.cpp src/mobile_dungeon_sight.cpp src/context.cpp src/conversation.cpp src/creature.cpp src/death.cpp
-    src/dialogueloader.cpp src/dialogueloader_hw.cpp src/dialogueloader_lb.cpp
+    src/dialogue_patches.cpp src/dialogueloader.cpp src/dialogueloader_hw.cpp src/dialogueloader_lb.cpp
     src/dialogueloader_tlk.cpp src/dungeon.cpp src/dungeonview.cpp src/event.cpp
     src/event_sdl.cpp src/game.cpp src/imagemgr.cpp src/imageview.cpp
     src/intro.cpp src/item.cpp src/location.cpp src/map.cpp src/maploader.cpp

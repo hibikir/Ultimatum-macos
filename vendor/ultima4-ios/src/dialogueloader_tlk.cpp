@@ -106,16 +106,37 @@ Dialogue* U4TlkDialogueLoader::load(void *source) {
         break;
     }
     dlg->addKeyword("job", job);
+    dlg->addKeyword("health", health);
     dlg->addKeyword("heal", health);
-    dlg->addKeyword(strings[10], kw1);
-    dlg->addKeyword(strings[11], kw2);
 
-    // NOTE: We let the talker's custom keywords override the standard
-    // keywords like HEAL and LOOK.  This behavior differs from u4dos,
-    // but fixes a couple conversation files which have keywords that
-    // conflict with the standard ones (e.g. Calabrini in Moonglow has
-    // HEAL for healer, which is unreachable in u4dos, but clearly
-    // more useful than "Fine." for health).
+    auto isDummyPlaceholder = [](const std::string &kw, const std::string &resp) -> bool {
+        auto trim = [](const std::string &s) {
+            size_t a = 0;
+            while (a < s.size() && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
+            size_t b = s.size();
+            while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' || s[b - 1] == '\n')) --b;
+            return s.substr(a, b - a);
+        };
+        std::string tk = trim(kw);
+        std::string tr = trim(resp);
+        return (tk.empty() || ((tk == "A" || tk == "a") && (tr == "A" || tr == "a")));
+    };
+
+    if (!isDummyPlaceholder(strings[10], strings[5])) {
+        dlg->addKeyword(strings[10], kw1);
+    } else {
+        delete kw1;
+    }
+    if (!isDummyPlaceholder(strings[11], strings[6])) {
+        dlg->addKeyword(strings[11], kw2);
+    } else {
+        delete kw2;
+    }
+
+    // NOTE: Registering exact "health" alongside 4-char "heal" ensures that when a
+    // talker defines a custom HEAL keyword (Calabrini in Moonglow, Michelle in
+    // Serpent's Hold), asking HEALTH still returns their health & HEALTH question
+    // trigger, while HEAL / HEALER / HEALING reach their custom healer dialogue.
     std::string look = std::string("\nYou see ") + strings[2];
     dlg->addKeyword("look", new Response(look));
     dlg->addKeyword("name", new Response(std::string("\n") + dlg->getPronoun() + " says: I am " + dlg->getName()));

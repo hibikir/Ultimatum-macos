@@ -65,12 +65,78 @@ struct SpellbookEntry: Identifiable, Equatable {
     let personalNote: String
 }
 
+struct ReagentShopSighting: Identifiable, Equatable {
+    var id: String { place }
+    let place: String
+    let vendor: String
+    let price: Int // 0 = seen on shelf (price not yet asked), >0 = exact gold price quoted
+}
+
+struct ReagentHarvestSighting: Identifiable, Equatable {
+    var id: String { "\(x)::\(y)" }
+    let x: Int
+    let y: Int
+    let label: String
+}
+
 struct HerbariumEntry: Identifiable, Equatable {
     let id: Int
     let name: String
     let essence: String
     let lore: String
     let isRare: Bool
+    let shops: [ReagentShopSighting]
+    let harvests: [ReagentHarvestSighting]
+    let personalNote: String
+
+    var lowestQuotedPrice: Int? {
+        shops.filter { $0.price > 0 }.map(\.price).min()
+    }
+}
+
+enum TradeCategory: Int, CaseIterable, Identifiable {
+    case weapon = 0
+    case armour = 1
+    case guild = 2
+    case food = 3
+    case inn = 4
+    case stables = 5
+    case healer = 6
+
+    var id: Int { rawValue }
+
+    var sectionTitle: String {
+        switch self {
+        case .weapon: return "Weapons"
+        case .armour: return "Armour"
+        case .guild: return "Guild Gear"
+        case .food: return "Provisions"
+        case .inn: return "Inns & Lodging"
+        case .stables: return "Stables"
+        case .healer: return "Healers"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .weapon: return "Weapon"
+        case .armour: return "Armour"
+        case .guild: return "Guild"
+        case .food: return "Food"
+        case .inn: return "Inn"
+        case .stables: return "Stables"
+        case .healer: return "Healer"
+        }
+    }
+}
+
+struct TradeSighting: Identifiable, Equatable {
+    var id: String { "\(category.rawValue)::\(item)::\(place)" }
+    let category: TradeCategory
+    let item: String
+    let place: String
+    let shop: String
+    let price: Int // 0 = seen on shelf/offered, >0 = quoted gp
 }
 
 let kMoongateTownNames: [String] = [
@@ -129,6 +195,7 @@ final class UltimatumReferenceModel: ObservableObject {
 
     @Published var spells: [SpellbookEntry] = []
     @Published var herbarium: [HerbariumEntry] = []
+    @Published var tradeSightings: [TradeSighting] = []
     @Published var grimoireKnownCount: Int = 4
     @Published var grimoireMode: GrimoireMode = .manual
     @Published var openReferenceMode: Bool = false
@@ -268,23 +335,73 @@ final class UltimatumReferenceModel: ObservableObject {
         openReferenceMode = (grimoireMode == .openRef)
         canMixInCurrentMode = zu4_desktop_can_mix_now() != 0
 
-        if herbarium.isEmpty {
-            let names = ["Sulfurous Ash", "Ginseng", "Garlic", "Spider Silk",
-                         "Blood Moss", "Black Pearl", "Nightshade", "Mandrake Root"]
-            var loadedHerbs: [HerbariumEntry] = []
-            for r in 0..<8 {
-                let ess = zu4_grimoire_reagent_essence(Int32(r)).map { String(cString: $0) } ?? ""
-                let lore = zu4_grimoire_reagent_lore(Int32(r)).map { String(cString: $0) } ?? ""
-                loadedHerbs.append(HerbariumEntry(
-                    id: r,
-                    name: names[r],
-                    essence: ess,
-                    lore: lore,
-                    isRare: r >= 6
+        let names = ["Sulfurous Ash", "Ginseng", "Garlic", "Spider Silk",
+                     "Blood Moss", "Black Pearl", "Nightshade", "Mandrake Root"]
+        var loadedHerbs: [HerbariumEntry] = []
+        loadedHerbs.reserveCapacity(8)
+        for r in 0..<8 {
+            let ess = zu4_grimoire_reagent_essence(Int32(r)).map { String(cString: $0) } ?? ""
+            let lore = zu4_grimoire_reagent_lore(Int32(r)).map { String(cString: $0) } ?? ""
+            let note = zu4_grimoire_reagent_note(Int32(r)).map { String(cString: $0) } ?? ""
+
+            let shopCount = Int(zu4_grimoire_reagent_shop_count(Int32(r)))
+            var shops: [ReagentShopSighting] = []
+            shops.reserveCapacity(shopCount)
+            for si in 0..<shopCount {
+                var rawShop = Zu4ReagentShop()
+                if zu4_grimoire_reagent_shop_at(Int32(r), Int32(si), &rawShop) != 0 {
+                    shops.append(ReagentShopSighting(
+                        place: rawShop.place.map { String(cString: $0) } ?? "",
+                        vendor: rawShop.vendor.map { String(cString: $0) } ?? "",
+                        price: Int(rawShop.price)
+                    ))
+                }
+            }
+
+            let harvestCount = Int(zu4_grimoire_reagent_harvest_count(Int32(r)))
+            var harvests: [ReagentHarvestSighting] = []
+            harvests.reserveCapacity(harvestCount)
+            for hi in 0..<harvestCount {
+                var rawHv = Zu4ReagentHarvest()
+                if zu4_grimoire_reagent_harvest_at(Int32(r), Int32(hi), &rawHv) != 0 {
+                    harvests.append(ReagentHarvestSighting(
+                        x: Int(rawHv.x),
+                        y: Int(rawHv.y),
+                        label: rawHv.label.map { String(cString: $0) } ?? ""
+                    ))
+                }
+            }
+
+            loadedHerbs.append(HerbariumEntry(
+                id: r,
+                name: names[r],
+                essence: ess,
+                lore: lore,
+                isRare: r >= 6,
+                shops: shops,
+                harvests: harvests,
+                personalNote: note
+            ))
+        }
+        herbarium = loadedHerbs
+
+        let tradeCount = Int(zu4_codex_trade_count())
+        var loadedTrades: [TradeSighting] = []
+        loadedTrades.reserveCapacity(tradeCount)
+        for ti in 0..<tradeCount {
+            var rawTrade = Zu4TradeItem()
+            if zu4_codex_trade_at(Int32(ti), &rawTrade) != 0,
+               let cat = TradeCategory(rawValue: Int(rawTrade.category)) {
+                loadedTrades.append(TradeSighting(
+                    category: cat,
+                    item: rawTrade.item.map { String(cString: $0) } ?? "",
+                    place: rawTrade.place.map { String(cString: $0) } ?? "",
+                    shop: rawTrade.shop.map { String(cString: $0) } ?? "",
+                    price: Int(rawTrade.price)
                 ))
             }
-            herbarium = loadedHerbs
         }
+        tradeSightings = loadedTrades
     }
 
     func setGrimoireMode(_ mode: GrimoireMode) {
@@ -312,6 +429,13 @@ final class UltimatumReferenceModel: ObservableObject {
     func saveSpellNote(_ spellId: Int, note: String) {
         note.trimmingCharacters(in: .whitespacesAndNewlines).withCString { cStr in
             zu4_grimoire_set_spell_note(Int32(spellId), cStr)
+        }
+        refresh()
+    }
+
+    func saveReagentNote(_ herbId: Int, note: String) {
+        note.trimmingCharacters(in: .whitespacesAndNewlines).withCString { cStr in
+            zu4_grimoire_set_reagent_note(Int32(herbId), cStr)
         }
         refresh()
     }
@@ -349,106 +473,252 @@ struct UltimatumAtlasView: View {
     @State private var hoveredLabel: String = ""
 
     var body: some View {
-        HStack(spacing: 0) {
-            mapPane
-            Divider()
-            almanacSidebar
-                .frame(width: 270)
+        VStack(spacing: 0) {
+            atlasHeaderBar
+
+            ZStack {
+                LinearGradient(
+                    colors: [BookTheme.leatherDark, BookTheme.leatherMid, BookTheme.leatherDark],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+
+                HStack(spacing: 0) {
+                    mapPane
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                    // Subtle book-fold spine between the cloth map and the parchment Almanac
+                    LinearGradient(
+                        stops: [
+                            .init(color: BookTheme.parchmentEdge, location: 0.0),
+                            .init(color: Color.black.opacity(0.18), location: 0.45),
+                            .init(color: Color.black.opacity(0.26), location: 0.52),
+                            .init(color: BookTheme.parchmentBase, location: 1.0)
+                        ],
+                        startPoint: .leading,
+                        endPoint: .trailing
+                    )
+                    .frame(width: 10)
+
+                    almanacSidebar
+                        .frame(width: 280)
+                }
+                .clipShape(RoundedRectangle(cornerRadius: 4))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 4)
+                        .stroke(BookTheme.goldMuted.opacity(0.65), lineWidth: 1)
+                )
+                .shadow(color: .black.opacity(0.45), radius: 5, x: 0, y: 2)
+                .padding(8)
+                .environment(\.colorScheme, .light)
+            }
         }
-        .frame(minWidth: 740, minHeight: 540)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: 760, minHeight: 560)
+        .background(BookTheme.leatherDark)
         .onAppear {
             model.refresh()
         }
     }
 
+    // MARK: - Oxblood Leather Header Bar
+
+    private var atlasHeaderBar: some View {
+        HStack(spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "map.fill")
+                    .font(.system(size: 15))
+                    .foregroundStyle(BookTheme.goldBright)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text("THE LANDS OF BRITANNIA")
+                        .font(BookFont.printTitle(12.5))
+                        .tracking(1.1)
+                        .foregroundStyle(BookTheme.goldBright)
+                        .lineLimit(1)
+                    Text("Cloth Atlas & Lunar Almanac")
+                        .font(BookFont.printItalic(10))
+                        .foregroundStyle(BookTheme.goldMuted)
+                        .lineLimit(1)
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: 8)
+
+            // Layer 3: Compact magical/digital map layer toggles
+            HStack(spacing: 5) {
+                atlasTogglePill("Moongates", icon: "moon.stars.fill", isOn: $showMoongates)
+                atlasTogglePill("Dungeons", icon: "mountain.2.fill", isOn: $showDungeons)
+                atlasTogglePill("Sextant Grid", icon: "grid", isOn: $showGrid)
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(
+            LinearGradient(
+                colors: [BookTheme.leatherMid, BookTheme.leatherDark],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+        )
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(BookTheme.goldMuted.opacity(0.45))
+                .frame(height: 1)
+        }
+    }
+
+    private func atlasTogglePill(_ title: String, icon: String, isOn: Binding<Bool>) -> some View {
+        Button {
+            isOn.wrappedValue.toggle()
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: icon)
+                    .font(.system(size: 9.5))
+                Text(title)
+                    .font(BookFont.magic(10.5, weight: isOn.wrappedValue ? .semibold : .regular))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(isOn.wrappedValue ? BookTheme.magicTeal : BookTheme.magicMuted)
+            .padding(.horizontal, 8.5)
+            .padding(.vertical, 4)
+            .background(isOn.wrappedValue ? BookTheme.magicSurface : BookTheme.leatherLight.opacity(0.38))
+            .clipShape(RoundedRectangle(cornerRadius: 5))
+            .overlay(
+                RoundedRectangle(cornerRadius: 5)
+                    .stroke(isOn.wrappedValue ? BookTheme.magicTeal.opacity(0.55) : BookTheme.goldMuted.opacity(0.28), lineWidth: 0.8)
+            )
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+    }
+
+    // MARK: - Cloth Map Pane (Vibrant Blue-Sea Map Mounted on Aged Parchment Mat)
+
     private var mapPane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
-                Label("Atlas of Britannia", systemImage: "map.fill")
-                    .font(.headline)
-                Spacer()
-                Toggle("Moongates", isOn: $showMoongates)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                Toggle("Dungeons", isOn: $showDungeons)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-                Toggle("Sextant Grid", isOn: $showGrid)
-                    .toggleStyle(.checkbox)
-                    .controlSize(.small)
-            }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            Divider()
-
             GeometryReader { geo in
-                let pad: CGFloat = 18
-                let side = max(200, min(geo.size.width - pad * 2, geo.size.height - pad * 2))
+                let axisMargin: CGFloat = showGrid ? 16 : 6
+                let outerPad: CGFloat = 14
+                let availW = geo.size.width - outerPad * 2 - axisMargin
+                let availH = geo.size.height - outerPad * 2 - axisMargin
+                let side = max(220, min(availW, availH))
+
                 ZStack {
-                    Color(red: 0.08, green: 0.11, blue: 0.16)
+                    RadialGradient(
+                        colors: [BookTheme.parchmentBase, BookTheme.parchmentEdge],
+                        center: .center,
+                        startRadius: 40,
+                        endRadius: 420
+                    )
 
-                    ZStack(alignment: .topLeading) {
-                        if let img = model.worldMapImage {
-                            Image(nsImage: img)
-                                .interpolation(.none)
-                                .resizable()
-                                .frame(width: side, height: side)
-                        } else {
-                            Rectangle()
-                                .fill(Color(red: 0.10, green: 0.18, blue: 0.28))
-                                .frame(width: side, height: side)
-                                .overlay(
-                                    Text("Start or load a game to render the Britannia Atlas.")
-                                        .font(.callout)
-                                        .foregroundStyle(.secondary)
-                                )
-                        }
-
+                    VStack(spacing: 3) {
                         if showGrid {
-                            sextantGridOverlay(side: side)
+                            HStack(spacing: 0) {
+                                Spacer().frame(width: axisMargin)
+                                ForEach(0..<16, id: \.self) { col in
+                                    Text(String(UnicodeScalar(65 + col)!))
+                                        .font(BookFont.printSemiBold(8.5))
+                                        .foregroundStyle(BookTheme.inkMid)
+                                        .frame(width: side / 16.0)
+                                }
+                            }
+                            .frame(width: side + axisMargin, height: axisMargin - 2)
                         }
 
-                        if showMoongates {
-                            moongateOverlay(side: side)
-                        }
+                        HStack(spacing: 3) {
+                            if showGrid {
+                                VStack(spacing: 0) {
+                                    ForEach(0..<16, id: \.self) { row in
+                                        Text(String(UnicodeScalar(65 + row)!))
+                                            .font(BookFont.printSemiBold(8.5))
+                                            .foregroundStyle(BookTheme.inkMid)
+                                            .frame(height: side / 16.0)
+                                    }
+                                }
+                                .frame(width: axisMargin - 3, height: side)
+                            }
 
-                        landmarksOverlay(side: side)
+                            ZStack(alignment: .topLeading) {
+                                if let img = model.worldMapImage {
+                                    Image(nsImage: img)
+                                        .interpolation(.none)
+                                        .resizable()
+                                        .frame(width: side, height: side)
+                                } else {
+                                    Rectangle()
+                                        .fill(Color(red: 0.18, green: 0.34, blue: 0.57))
+                                        .frame(width: side, height: side)
+                                        .overlay(
+                                            Text("Start or load a journey to unfurl the Atlas of Britannia.")
+                                                .font(BookFont.printItalic(14))
+                                                .foregroundStyle(BookTheme.parchmentCard)
+                                        )
+                                }
 
-                        if model.hasWorld {
-                            playerMarker(side: side)
+                                if showGrid {
+                                    sextantGridOverlay(side: side)
+                                }
+
+                                if showMoongates {
+                                    moongateOverlay(side: side)
+                                }
+
+                                landmarksOverlay(side: side)
+
+                                if model.hasWorld {
+                                    playerMarker(side: side)
+                                }
+                            }
+                            .frame(width: side, height: side)
+                            .clipShape(RoundedRectangle(cornerRadius: 2))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 2)
+                                    .stroke(BookTheme.inkDark.opacity(0.85), lineWidth: 1.5)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 4)
+                                    .stroke(BookTheme.goldMuted.opacity(0.9), lineWidth: 1.5)
+                                    .padding(-3)
+                            )
+                            .shadow(color: .black.opacity(0.24), radius: 5, x: 0, y: 2)
                         }
                     }
-                    .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 4))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 4)
-                            .stroke(Color(red: 0.65, green: 0.56, blue: 0.36).opacity(0.65), lineWidth: 1.5)
-                    )
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
 
-            Divider()
+            Rectangle().fill(BookTheme.inkRule).frame(height: 0.9)
 
+            // Parchment footer legend bar
             HStack(spacing: 10) {
                 if !hoveredLabel.isEmpty {
                     Text(hoveredLabel)
-                        .font(.caption.weight(.medium))
+                        .font(BookFont.printIndex(12, bold: true))
+                        .foregroundStyle(BookTheme.inkDark)
                 } else if model.hasWorld {
-                    Text("Position: \(model.nearestSummary) · (\(model.playerX), \(model.playerY)) · Lat \(sextantCoord(model.playerY)) Long \(sextantCoord(model.playerX))")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    HStack(spacing: 6) {
+                        Text(model.nearestSummary)
+                            .font(BookFont.printIndex(12, bold: true))
+                            .foregroundStyle(BookTheme.inkDark)
+                        Text("·")
+                            .foregroundStyle(BookTheme.inkFaint)
+                        Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))")
+                            .font(BookFont.magicMono(10.5, weight: .semibold))
+                            .foregroundStyle(BookTheme.handInk)
+                        Text("(\(model.playerX), \(model.playerY))")
+                            .font(BookFont.magicMono(10, weight: .regular))
+                            .foregroundStyle(BookTheme.inkFaint)
+                    }
                 } else {
-                    Text("Cloth-map landmarks shown · Hidden shrines, Cove & secret locations stay unspoiled.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    Text("The Realm of Britannia — Hover a landmark for details.")
+                        .font(BookFont.printItalic(12))
+                        .foregroundStyle(BookTheme.inkMid)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 7)
+            .background(BookTheme.parchmentIndex)
         }
     }
 
@@ -471,7 +741,7 @@ struct UltimatumAtlasView: View {
                 path.move(to: CGPoint(x: 0, y: p))
                 path.addLine(to: CGPoint(x: size.width, y: p))
             }
-            ctx.stroke(path, with: .color(.white.opacity(0.09)), lineWidth: 0.5)
+            ctx.stroke(path, with: .color(BookTheme.inkDark.opacity(0.22)), lineWidth: 0.6)
         }
         .frame(width: side, height: side)
         .allowsHitTesting(false)
@@ -484,7 +754,7 @@ struct UltimatumAtlasView: View {
 
     private func moongateOverlay(side: CGFloat) -> some View {
         ZStack(alignment: .topLeading) {
-            // Draw active travel arrow from Trammel (open gate) -> Felucca (destination)
+            // Draw active travel arc from Trammel (open gate) -> Felucca (destination)
             if model.hasWorld {
                 let src = model.moongateCoords[model.trammelPhase % 8]
                 let dst = model.moongateCoords[model.feluccaPhase % 8]
@@ -498,8 +768,8 @@ struct UltimatumAtlasView: View {
                         line.addQuadCurve(to: p2, control: mid)
                         ctx.stroke(
                             line,
-                            with: .color(Color.cyan.opacity(0.85)),
-                            style: StrokeStyle(lineWidth: 2, dash: [5, 4])
+                            with: .color(BookTheme.magicTeal),
+                            style: StrokeStyle(lineWidth: 2.2, dash: [5, 4])
                         )
                     }
                     .frame(width: side, height: side)
@@ -513,24 +783,27 @@ struct UltimatumAtlasView: View {
                     let pt = mapPoint(x: gx, y: gy, side: side)
                     let isOpen = model.hasWorld && phase == model.trammelPhase
                     let isDest = model.hasWorld && phase == model.feluccaPhase
+                    let gateText = "Moongate \(phase) (\(moongatePhaseSymbol(phase)) \(moongateTownName(phase)))" +
+                        (isOpen ? " — OPEN NOW" : "") +
+                        (isDest ? " — CURRENT DESTINATION" : "")
                     Circle()
-                        .fill(isOpen ? Color.cyan : (isDest ? Color.yellow : Color.indigo.opacity(0.85)))
-                        .frame(width: isOpen || isDest ? 11 : 7, height: isOpen || isDest ? 11 : 7)
+                        .fill(isOpen ? BookTheme.magicTeal : (isDest ? BookTheme.goldBright : Color(red: 0.25, green: 0.24, blue: 0.58)))
+                        .frame(width: isOpen || isDest ? 11 : 7.5, height: isOpen || isDest ? 11 : 7.5)
                         .overlay(
                             Circle()
-                                .stroke(Color.white, lineWidth: isOpen || isDest ? 1.5 : 0.8)
+                                .stroke(BookTheme.inkDark, lineWidth: isOpen || isDest ? 1.4 : 0.8)
                         )
-                        .shadow(color: isOpen ? .cyan : (isDest ? .yellow : .clear), radius: 5)
-                        .position(pt)
+                        .shadow(color: isOpen ? BookTheme.magicTeal : (isDest ? BookTheme.goldBright : .clear), radius: 5)
+                        .padding(4)
+                        .contentShape(Circle())
                         .onHover { hovering in
                             if hovering {
-                                hoveredLabel = "Moongate \(phase) (\(moongatePhaseSymbol(phase)) \(moongateTownName(phase)))" +
-                                    (isOpen ? " — OPEN NOW" : "") +
-                                    (isDest ? " — CURRENT DESTINATION" : "")
-                            } else {
+                                hoveredLabel = gateText
+                            } else if hoveredLabel == gateText {
                                 hoveredLabel = ""
                             }
                         }
+                        .position(pt)
                 }
             }
         }
@@ -542,24 +815,41 @@ struct UltimatumAtlasView: View {
             ForEach(model.landmarks) { lm in
                 if lm.kind != 3 || showDungeons {
                     let pt = mapPoint(x: lm.x, y: lm.y, side: side)
+                    let lmText = "\(lm.name) — \(lm.subtitle) (\(lm.x), \(lm.y))" + (lm.kind != 3 ? " · Click to open folio" : "")
                     VStack(spacing: 1) {
                         Circle()
                             .fill(landmarkColor(lm.kind))
-                            .frame(width: lm.kind == 0 ? 7 : 5, height: lm.kind == 0 ? 7 : 5)
-                            .overlay(Circle().stroke(Color.black.opacity(0.75), lineWidth: 0.8))
+                            .frame(width: lm.kind == 0 ? 7.5 : 5.5, height: lm.kind == 0 ? 7.5 : 5.5)
+                            .overlay(Circle().stroke(BookTheme.inkDark, lineWidth: 1.0))
                         Text(lm.name)
-                            .font(.system(size: lm.kind == 0 ? 9.5 : 8.5, weight: lm.kind <= 1 ? .semibold : .medium))
-                            .foregroundStyle(lm.kind == 3 ? Color.orange.opacity(0.95) : Color.white)
-                            .padding(.horizontal, 3)
-                            .padding(.vertical, 0.5)
-                            .background(Color.black.opacity(0.62))
-                            .clipShape(RoundedRectangle(cornerRadius: 3))
+                            .font(lm.kind == 0
+                                  ? BookFont.printTitle(9.5)
+                                  : BookFont.printIndex(9, bold: lm.kind <= 1))
+                            .foregroundStyle(lm.kind == 3 ? BookTheme.crimsonSeal : BookTheme.inkDark)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(BookTheme.parchmentCard.opacity(0.88))
+                            .clipShape(RoundedRectangle(cornerRadius: 2.5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 2.5)
+                                    .stroke(BookTheme.inkDark.opacity(0.35), lineWidth: 0.6)
+                            )
                     }
-                    .position(x: min(max(pt.x, 36), side - 36),
-                              y: min(max(pt.y + 8, 12), side - 12))
+                    .contentShape(Rectangle())
                     .onHover { hovering in
-                        hoveredLabel = hovering ? "\(lm.name) — \(lm.subtitle) (\(lm.x), \(lm.y))" : ""
+                        if hovering {
+                            hoveredLabel = lmText
+                        } else if hoveredLabel == lmText {
+                            hoveredLabel = ""
+                        }
                     }
+                    .onTapGesture {
+                        if lm.kind != 3 {
+                            UltimatumTomeModel.shared.openPlace(matching: lm.name)
+                        }
+                    }
+                    .position(x: min(max(pt.x, 40), side - 40),
+                              y: min(max(pt.y + 9, 12), side - 12))
                 }
             }
         }
@@ -568,10 +858,10 @@ struct UltimatumAtlasView: View {
 
     private func landmarkColor(_ kind: Int) -> Color {
         switch kind {
-        case 0: return .yellow
-        case 1: return .white
-        case 2: return Color(red: 0.85, green: 0.80, blue: 0.65)
-        default: return .orange
+        case 0: return BookTheme.goldBright
+        case 1: return BookTheme.parchmentCard
+        case 2: return BookTheme.parchmentEdge
+        default: return BookTheme.crimsonSeal
         }
     }
 
@@ -579,210 +869,297 @@ struct UltimatumAtlasView: View {
         let pt = mapPoint(x: model.playerX, y: model.playerY, side: side)
         return ZStack {
             Circle()
-                .fill(Color.red.opacity(0.35))
+                .fill(BookTheme.crimsonSeal.opacity(0.35))
                 .frame(width: 18, height: 18)
             Circle()
-                .fill(Color.red)
-                .frame(width: 8, height: 8)
-                .overlay(Circle().stroke(Color.white, lineWidth: 1.5))
+                .fill(Color(red: 0.85, green: 0.14, blue: 0.14))
+                .frame(width: 8.5, height: 8.5)
+                .overlay(Circle().stroke(BookTheme.parchmentCard, lineWidth: 1.6))
         }
         .position(pt)
         .allowsHitTesting(false)
     }
 
+    // MARK: - Parchment Moongate Almanac Sidebar
+
     private var almanacSidebar: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-                // Live location card
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("YOUR LOCATION")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    if model.hasWorld {
-                        Text(model.nearestSummary.isEmpty ? "Britannia" : model.nearestSummary)
-                            .font(.subheadline.weight(.semibold))
-                        Text("World (\(model.playerX), \(model.playerY)) · Lat \(sextantCoord(model.playerY)) Long \(sextantCoord(model.playerX))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Text("Not in world yet")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+        ZStack {
+            LinearGradient(
+                colors: [BookTheme.parchmentBase, BookTheme.parchmentEdge.opacity(0.9)],
+                startPoint: .top,
+                endPoint: .bottom
+            )
 
-                // Live Moongate status
-                VStack(alignment: .leading, spacing: 7) {
-                    HStack {
-                        Text("MOONGATES RIGHT NOW")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        Spacer()
+            ScrollView {
+                VStack(alignment: .leading, spacing: 13) {
+                    // Layer 3 (Digital): Live Position & Sextant Readout
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "location.north.circle.fill")
+                                .font(.system(size: 9.5))
+                                .foregroundStyle(BookTheme.magicTeal)
+                            Text("CURRENT POSITION")
+                                .font(BookFont.magic(9, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(BookTheme.magicTeal)
+                        }
                         if model.hasWorld {
-                            Button("Pass Turn") {
-                                zu4_macos_return_focus_to_game()
-                                zu4_desktop_send_key(Int32(UnicodeScalar(" ").value))
-                            }
-                            .controlSize(.mini)
-                            .buttonStyle(.bordered)
-                            .help("Press Space in-game to advance time")
-                        }
-                    }
-
-                    HStack(spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Open Gate (Trammel)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 4) {
-                                Text(moongatePhaseSymbol(model.trammelPhase))
-                                Text(moongateTownName(model.trammelPhase))
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.cyan)
-                            }
-                        }
-                        Spacer()
-                        Image(systemName: "arrow.right")
-                            .foregroundStyle(.secondary)
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 2) {
-                            Text("Leads To (Felucca)")
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
-                            HStack(spacing: 4) {
-                                Text(moongatePhaseSymbol(model.feluccaPhase))
-                                Text(moongateTownName(model.feluccaPhase))
-                                    .font(.callout.weight(.semibold))
-                                    .foregroundStyle(.yellow)
-                            }
-                        }
-                    }
-
-                    Text("Rule: Trammel decides which gate is open; Felucca (3× faster) decides where it sends you.")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(10)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.cyan.opacity(0.08))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(Color.cyan.opacity(0.24), lineWidth: 1)
-                )
-
-                // Moongate Jump Planner
-                if model.hasWorld {
-                    let fromPhase = model.nearestMoongatePhase
-                    let phasesToWait = (fromPhase - model.trammelPhase + 8) % 8
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("MOONGATE PLANNER")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                        HStack {
-                            Text("Nearest gate:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Text("\(moongatePhaseSymbol(fromPhase)) \(moongateTownName(fromPhase))")
-                                .font(.caption.weight(.semibold))
-                        }
-                        HStack {
-                            Text("Go to:")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            Picker("Destination", selection: $selectedDestPhase) {
-                                ForEach(0..<8, id: \.self) { p in
-                                    Text("\(moongatePhaseSymbol(p)) \(moongateTownName(p))").tag(p)
-                                }
-                            }
-                            .labelsHidden()
-                            .controlSize(.small)
-                        }
-                        if phasesToWait == 0 {
-                            if model.feluccaPhase == selectedDestPhase {
-                                Text("Enter \(moongateTownName(fromPhase))'s gate RIGHT NOW to land at \(moongateTownName(selectedDestPhase))!")
-                                    .font(.caption.weight(.semibold))
-                                    .foregroundStyle(.green)
-                            } else {
-                                Text("\(moongateTownName(fromPhase))'s gate is OPEN! Wait a few turns until Felucca shows \(moongatePhaseSymbol(selectedDestPhase)) (\(moongateTownName(selectedDestPhase))), then step in.")
-                                    .font(.caption)
-                                    .foregroundStyle(.yellow)
-                            }
+                            Text(model.nearestSummary.isEmpty ? "Britannia" : model.nearestSummary)
+                                .font(BookFont.magic(12.5, weight: .semibold))
+                                .foregroundStyle(BookTheme.magicText)
+                            Text("Lat \(sextantCoord(model.playerY))  Long \(sextantCoord(model.playerX))  ·  (\(model.playerX), \(model.playerY))")
+                                .font(BookFont.magicMono(10, weight: .medium))
+                                .foregroundStyle(BookTheme.magicMuted)
                         } else {
-                            Text("Wait for Trammel to reach \(moongatePhaseSymbol(fromPhase)) (\(phasesToWait) phase\(phasesToWait == 1 ? "" : "s") away), then enter when Felucca shows \(moongatePhaseSymbol(selectedDestPhase)).")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
+                            Text("Not in Britannia yet")
+                                .font(BookFont.magic(11.5, weight: .regular))
+                                .foregroundStyle(BookTheme.magicMuted)
                         }
                     }
                     .padding(10)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color(nsColor: .controlBackgroundColor))
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
+                    .background(BookTheme.magicSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(BookTheme.magicTeal.opacity(0.32), lineWidth: 0.8)
+                    )
 
-                // 8-Phase Reference Table
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("THE EIGHT MOONGATES")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach(0..<8, id: \.self) { p in
-                        let isOpen = model.hasWorld && p == model.trammelPhase
-                        let isDest = model.hasWorld && p == model.feluccaPhase
-                        HStack(spacing: 6) {
-                            Text("\(p)")
-                                .font(.caption2.monospacedDigit())
-                                .foregroundStyle(.tertiary)
-                                .frame(width: 12)
-                            Text(moongatePhaseSymbol(p))
-                                .font(.caption)
-                            Text(moongateTownName(p))
-                                .font(.caption.weight(isOpen || isDest ? .semibold : .regular))
-                            Spacer()
-                            if isOpen {
-                                Text("OPEN")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.cyan.opacity(0.22))
-                                    .foregroundStyle(.cyan)
-                                    .clipShape(Capsule())
+                    // Layer 3 (Digital): Live Moongates Right Now + Pass Turn
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            HStack(spacing: 4) {
+                                Image(systemName: "moon.stars.fill")
+                                    .font(.system(size: 9.5))
+                                    .foregroundStyle(BookTheme.goldBright)
+                                Text("MOONGATES NOW")
+                                    .font(BookFont.magic(9, weight: .bold))
+                                    .tracking(0.8)
+                                    .foregroundStyle(BookTheme.goldBright)
                             }
-                            if isDest {
-                                Text("DEST")
-                                    .font(.system(size: 8.5, weight: .bold))
-                                    .padding(.horizontal, 5)
-                                    .padding(.vertical, 1)
-                                    .background(Color.yellow.opacity(0.22))
-                                    .foregroundStyle(.yellow)
-                                    .clipShape(Capsule())
+                            Spacer()
+                            if model.hasWorld {
+                                Button("Pass Turn") {
+                                    zu4_macos_return_focus_to_game()
+                                    zu4_desktop_send_key(Int32(UnicodeScalar(" ").value))
+                                }
+                                .font(BookFont.magic(10, weight: .semibold))
+                                .foregroundStyle(BookTheme.magicSurface)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(BookTheme.magicTeal)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .buttonStyle(.plain)
+                                .help("Press Space in-game to advance time")
                             }
                         }
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background((isOpen || isDest) ? Color.primary.opacity(0.05) : Color.clear)
+
+                        HStack(spacing: 6) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Open (Trammel)")
+                                    .font(BookFont.magic(9.5, weight: .regular))
+                                    .foregroundStyle(BookTheme.magicMuted)
+                                HStack(spacing: 4) {
+                                    Text(moongatePhaseSymbol(model.trammelPhase))
+                                        .font(.caption)
+                                    Text(moongateTownName(model.trammelPhase))
+                                        .font(BookFont.magic(12.5, weight: .bold))
+                                        .foregroundStyle(BookTheme.magicTeal)
+                                }
+                            }
+                            Spacer()
+                            Image(systemName: "arrow.right")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(BookTheme.magicMuted)
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 2) {
+                                Text("Leads To (Felucca)")
+                                    .font(BookFont.magic(9.5, weight: .regular))
+                                    .foregroundStyle(BookTheme.magicMuted)
+                                HStack(spacing: 4) {
+                                    Text(moongatePhaseSymbol(model.feluccaPhase))
+                                        .font(.caption)
+                                    Text(moongateTownName(model.feluccaPhase))
+                                        .font(BookFont.magic(12.5, weight: .bold))
+                                        .foregroundStyle(BookTheme.goldBright)
+                                }
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(BookTheme.magicSurface)
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6)
+                            .stroke(BookTheme.goldMuted.opacity(0.45), lineWidth: 0.8)
+                    )
+
+                    // Layer 2 (Handwritten): Navigator's Lunar Rule
+                    Text("Trammel opens the gate; Felucca (3× faster) chooses where it sends you.")
+                        .font(BookFont.hand(13.5))
+                        .foregroundStyle(BookTheme.handInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.leading, 9)
+                        .overlay(alignment: .leading) {
+                            Rectangle()
+                                .fill(BookTheme.handInk.opacity(0.45))
+                                .frame(width: 2)
+                        }
+
+                    // Moongate Jump Planner (Parchment card + Handwritten advice)
+                    if model.hasWorld {
+                        let fromPhase = model.nearestMoongatePhase
+                        let phasesToWait = (fromPhase - model.trammelPhase + 8) % 8
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("PASSAGE PLANNER")
+                                .font(BookFont.printSemiBold(10))
+                                .tracking(1.1)
+                                .foregroundStyle(BookTheme.crimsonSeal)
+
+                            HStack(spacing: 5) {
+                                Text("Nearest gate:")
+                                    .font(BookFont.printBody(12))
+                                    .foregroundStyle(BookTheme.inkMid)
+                                Text("\(moongatePhaseSymbol(fromPhase)) \(moongateTownName(fromPhase))")
+                                    .font(BookFont.printIndex(12.5, bold: true))
+                                    .foregroundStyle(BookTheme.inkDark)
+                            }
+                            HStack(spacing: 6) {
+                                Text("Destination:")
+                                    .font(BookFont.printBody(12))
+                                    .foregroundStyle(BookTheme.inkMid)
+                                Picker("Destination", selection: $selectedDestPhase) {
+                                    ForEach(0..<8, id: \.self) { p in
+                                        Text("\(moongatePhaseSymbol(p)) \(moongateTownName(p))").tag(p)
+                                    }
+                                }
+                                .labelsHidden()
+                                .controlSize(.small)
+                            }
+
+                            if phasesToWait == 0 {
+                                if model.feluccaPhase == selectedDestPhase {
+                                    Text("Step into \(moongateTownName(fromPhase))'s gate now to arrive at \(moongateTownName(selectedDestPhase))!")
+                                        .font(BookFont.hand(14))
+                                        .foregroundStyle(BookTheme.sageInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                } else {
+                                    Text("\(moongateTownName(fromPhase))'s gate is open — wait until Felucca shows \(moongatePhaseSymbol(selectedDestPhase)) (\(moongateTownName(selectedDestPhase))), then enter.")
+                                        .font(BookFont.hand(13.5))
+                                        .foregroundStyle(BookTheme.handInk)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            } else {
+                                Text("Wait \(phasesToWait) phase\(phasesToWait == 1 ? "" : "s") for Trammel to reach \(moongatePhaseSymbol(fromPhase)), then step in when Felucca shows \(moongatePhaseSymbol(selectedDestPhase)).")
+                                    .font(BookFont.hand(13.5))
+                                    .foregroundStyle(BookTheme.handInk)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(BookTheme.parchmentCard.opacity(0.84))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(BookTheme.inkRule.opacity(0.85), lineWidth: 0.8)
+                        )
+                    }
+
+                    // Layer 1 (Printed): The Eight Moongates Almanac Table
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            Text("THE EIGHT MOONGATES")
+                                .font(BookFont.printSemiBold(10))
+                                .tracking(1.1)
+                                .foregroundStyle(BookTheme.crimsonSeal)
+                            Rectangle().fill(BookTheme.inkRule).frame(height: 0.8)
+                        }
+                        .padding(.bottom, 2)
+
+                        ForEach(0..<8, id: \.self) { p in
+                            let isOpen = model.hasWorld && p == model.trammelPhase
+                            let isDest = model.hasWorld && p == model.feluccaPhase
+                            HStack(spacing: 6) {
+                                Text("\(p)")
+                                    .font(BookFont.printSemiBold(10.5))
+                                    .foregroundStyle(BookTheme.inkFaint)
+                                    .frame(width: 13, alignment: .trailing)
+                                Text(moongatePhaseSymbol(p))
+                                    .font(.caption)
+                                Text(moongateTownName(p))
+                                    .font(BookFont.printIndex(13, bold: isOpen || isDest))
+                                    .foregroundStyle(BookTheme.inkDark)
+                                Spacer()
+                                if isOpen {
+                                    Text("OPEN")
+                                        .font(BookFont.magicMono(8.5, weight: .bold))
+                                        .foregroundStyle(BookTheme.magicTeal)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(BookTheme.magicSurface)
+                                        .clipShape(Capsule())
+                                }
+                                if isDest {
+                                    Text("DEST")
+                                        .font(BookFont.magicMono(8.5, weight: .bold))
+                                        .foregroundStyle(BookTheme.goldBright)
+                                        .padding(.horizontal, 5.5)
+                                        .padding(.vertical, 1.5)
+                                        .background(BookTheme.magicSurface)
+                                        .clipShape(Capsule())
+                                }
+                            }
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3.5)
+                            .background((isOpen || isDest) ? BookTheme.parchmentCard.opacity(0.9) : Color.clear)
+                            .clipShape(RoundedRectangle(cornerRadius: 3.5))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 3.5)
+                                    .stroke((isOpen || isDest) ? BookTheme.inkRule.opacity(0.75) : Color.clear, lineWidth: 0.6)
+                            )
+                        }
                     }
                 }
+                .padding(12)
             }
-            .padding(10)
         }
     }
 }
 
 // MARK: - The Book of Mystic Wisdom (Illuminated Parchment Spread)
 
-private enum BookTheme {
-    // Deep oxblood leather binding & burnished gold stamping (inspired by the 1985 cover)
+enum BookTheme {
+    // Scholar's dark walnut study desk
+    static let deskWoodTop    = Color(red: 0.145, green: 0.102, blue: 0.078)
+    static let deskWoodBottom = Color(red: 0.085, green: 0.058, blue: 0.043)
+    static let deskBevel      = Color(red: 0.24,  green: 0.17,  blue: 0.12)
+
+    // Volume I: The History of Britannia — warm buckram & saddle-tan binding
+    static let historyLeatherDark  = Color(red: 0.27, green: 0.18, blue: 0.10)
+    static let historyLeatherMid   = Color(red: 0.38, green: 0.26, blue: 0.14)
+    static let historyLeatherLight = Color(red: 0.49, green: 0.35, blue: 0.20)
+    static let historyTrim         = Color(red: 0.87, green: 0.76, blue: 0.50)
+
+    // Volume II: The Book of Mystic Wisdom — deep oxblood leather & burnished gold
     static let leatherDark  = Color(red: 0.19, green: 0.06, blue: 0.07)
     static let leatherMid   = Color(red: 0.29, green: 0.09, blue: 0.11)
     static let leatherLight = Color(red: 0.40, green: 0.14, blue: 0.16)
     static let goldBright   = Color(red: 0.87, green: 0.74, blue: 0.44)
     static let goldMuted    = Color(red: 0.67, green: 0.53, blue: 0.28)
+
+    // Volume III: Traveler's Field Notebook — slate-navy stitched cloth & ruled paper
+    static let notebookLeatherDark  = Color(red: 0.10, green: 0.15, blue: 0.22)
+    static let notebookLeatherMid   = Color(red: 0.15, green: 0.23, blue: 0.33)
+    static let notebookLeatherLight = Color(red: 0.21, green: 0.31, blue: 0.44)
+    static let notebookTrim         = Color(red: 0.82, green: 0.86, blue: 0.90)
+    static let notebookPaper        = Color(red: 0.968, green: 0.948, blue: 0.892)
+    static let notebookRule         = Color(red: 0.46, green: 0.58, blue: 0.72).opacity(0.20)
+
+    // Folded Cloth Atlas accent
+    static let atlasClothDark  = Color(red: 0.12, green: 0.23, blue: 0.39)
+    static let atlasClothLight = Color(red: 0.20, green: 0.35, blue: 0.56)
 
     // Layer 1: Printed 1985 Tome — aged parchment & iron-gall sepia ink
     static let parchmentBase  = Color(red: 0.953, green: 0.918, blue: 0.820) // #F3EAD1
@@ -813,7 +1190,7 @@ private enum BookTheme {
     static let magicMuted         = Color(red: 0.63, green: 0.69, blue: 0.76)
 }
 
-private enum BookFont {
+enum BookFont {
     // Layer 1: Printed 1985 manual typography
     static func printDropCap(_ size: CGFloat = 34) -> Font {
         .custom("Hoefler Text", size: size).weight(.bold)
@@ -879,17 +1256,14 @@ private func romanNumeral(_ n: Int) -> String {
     return out
 }
 
-struct UltimatumSpellbookView: View {
+struct UltimatumGrimoireSpreadView: View {
+    @ObservedObject var tome: UltimatumTomeModel = .shared
     @ObservedObject var refModel: UltimatumReferenceModel = .shared
     @ObservedObject var uiModel: UltimatumUiStateModel = .shared
     @ObservedObject var journalModel: UltimatumJournalModel = .shared
 
-    @State private var section: BookSection = .grimoire
     @State private var filter: SpellbookFilter = .all
     @State private var searchText: String = ""
-
-    @State private var selectedSpellId: Int = 2 // Default to Cure (worked example) or first visible
-    @State private var selectedHerbId: Int = 0
 
     // Inline Alchemy Cauldron state for the open spell page
     @State private var selectedMask: UInt8 = 0
@@ -899,6 +1273,12 @@ struct UltimatumSpellbookView: View {
     // Inline handwritten margin note editor
     @State private var editingNoteSpellId: Int? = nil
     @State private var draftNoteText: String = ""
+    @State private var editingNoteHerbId: Int? = nil
+    @State private var draftHerbNoteText: String = ""
+
+    private var isHerbarium: Bool {
+        tome.chapter == .herbarium
+    }
 
     private var filteredSpells: [SpellbookEntry] {
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -929,223 +1309,50 @@ struct UltimatumSpellbookView: View {
     }
 
     private var activeSpell: SpellbookEntry? {
-        if let exact = refModel.spells.first(where: { $0.id == selectedSpellId }) {
+        if let exact = refModel.spells.first(where: { $0.id == tome.selectedSpellId }) {
             return exact
         }
         return filteredSpells.first ?? refModel.spells.first
     }
 
     private var activeHerb: HerbariumEntry? {
-        if let exact = refModel.herbarium.first(where: { $0.id == selectedHerbId }) {
+        if let exact = refModel.herbarium.first(where: { $0.id == tome.selectedHerbId }) {
             return exact
         }
         return refModel.herbarium.first
     }
 
     private func selectSpell(_ id: Int) {
-        if selectedSpellId != id {
-            selectedSpellId = id
+        if tome.selectedSpellId != id {
+            tome.selectedSpellId = id
             selectedMask = 0
             lastFizzleSpellId = nil
             editingNoteSpellId = nil
         }
-        section = .grimoire
+        tome.selectChapter(.grimoire)
     }
 
     private func selectHerb(_ id: Int) {
-        selectedHerbId = id
-        section = .herbarium
+        if tome.selectedHerbId != id {
+            tome.selectedHerbId = id
+            editingNoteHerbId = nil
+        }
+        tome.selectChapter(.herbarium)
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            leatherHeaderBar
+        HStack(spacing: 0) {
+            leftIndexFolio
+                .frame(width: 244)
 
-            // Leather cover rim wrapping the open two-page parchment spread
-            ZStack {
-                LinearGradient(
-                    colors: [BookTheme.leatherDark, BookTheme.leatherMid, BookTheme.leatherDark],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
+            bookSpineGutter
 
-                HStack(spacing: 0) {
-                    leftIndexFolio
-                        .frame(width: 244)
-
-                    bookSpineGutter
-
-                    rightReadingFolio
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                .clipShape(RoundedRectangle(cornerRadius: 4))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(BookTheme.goldMuted.opacity(0.65), lineWidth: 1)
-                )
-                .shadow(color: .black.opacity(0.45), radius: 5, x: 0, y: 2)
-                .padding(8)
-                .environment(\.colorScheme, .light)
-            }
+            rightReadingFolio
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 680, minHeight: 520)
-        .background(BookTheme.leatherDark)
         .onAppear {
             refModel.refresh()
         }
-    }
-
-    // MARK: - Oxblood Leather Binding Header
-
-    private var leatherHeaderBar: some View {
-        HStack(spacing: 10) {
-            // Embossed gold tome title (Printed / Bound cover voice)
-            HStack(spacing: 7) {
-                Image(systemName: "book.closed.fill")
-                    .font(.system(size: 15))
-                    .foregroundStyle(BookTheme.goldBright)
-                VStack(alignment: .leading, spacing: 0) {
-                    Text("THE BOOK OF MYSTIC WISDOM")
-                        .font(BookFont.printTitle(12.5))
-                        .tracking(1.0)
-                        .foregroundStyle(BookTheme.goldBright)
-                        .lineLimit(1)
-                    Text("Liber Arcanum · Britannia")
-                        .font(BookFont.printItalic(10))
-                        .foregroundStyle(BookTheme.goldMuted)
-                        .lineLimit(1)
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            Spacer(minLength: 6)
-
-            // Digital navigation tabs (single-line, crisp SF Pro)
-            HStack(spacing: 4) {
-                leatherTabButton(
-                    title: "Grimoire (\(refModel.grimoireKnownCount)/26)",
-                    icon: "sparkles",
-                    active: section == .grimoire
-                ) {
-                    section = .grimoire
-                }
-                leatherTabButton(
-                    title: "Herbarium (VIII)",
-                    icon: "leaf.fill",
-                    active: section == .herbarium
-                ) {
-                    section = .herbarium
-                }
-            }
-            .fixedSize(horizontal: true, vertical: false)
-
-            Spacer(minLength: 6)
-
-            // Digital Study Mode Menu (Manual / Alchemist / Open Ref)
-            Menu {
-                ForEach(GrimoireMode.allCases) { mode in
-                    Button {
-                        refModel.setGrimoireMode(mode)
-                    } label: {
-                        HStack {
-                            Text(mode.title)
-                            if refModel.grimoireMode == mode {
-                                Image(systemName: "checkmark")
-                            }
-                        }
-                    }
-                }
-                Divider()
-                Text(refModel.grimoireMode.description)
-            } label: {
-                HStack(spacing: 4) {
-                    Image(systemName: refModel.grimoireMode == .openRef ? "eye" : (refModel.grimoireMode == .alchemist ? "flask" : "book.pages"))
-                        .font(.system(size: 10))
-                    Text(refModel.grimoireMode.title)
-                        .font(BookFont.magic(11, weight: .semibold))
-                        .lineLimit(1)
-                    Image(systemName: "chevron.down")
-                        .font(.system(size: 8.5, weight: .bold))
-                }
-                .foregroundStyle(BookTheme.magicText)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4.5)
-                .background(BookTheme.magicSurfaceRaised.opacity(0.85))
-                .clipShape(RoundedRectangle(cornerRadius: 5))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 5)
-                        .stroke(BookTheme.magicTeal.opacity(0.32), lineWidth: 0.8)
-                )
-            }
-            .menuStyle(.borderlessButton)
-            .fixedSize()
-            .help(refModel.grimoireMode.description)
-
-            if uiModel.hasGame {
-                Button {
-                    uiModel.triggerChar(Int8(UnicodeScalar("c").value))
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 10.5))
-                        Text("Cast (C)")
-                            .font(BookFont.magic(11, weight: .semibold))
-                            .lineLimit(1)
-                    }
-                    .foregroundStyle(BookTheme.magicSurface)
-                    .padding(.horizontal, 10)
-                    .padding(.vertical, 4.5)
-                    .background(
-                        LinearGradient(
-                            colors: [BookTheme.magicTeal, BookTheme.goldBright],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .clipShape(RoundedRectangle(cornerRadius: 5))
-                }
-                .buttonStyle(.plain)
-                .fixedSize()
-                .help("Cast a mixed spell in-game (C)")
-            }
-        }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(
-            LinearGradient(
-                colors: [BookTheme.leatherMid, BookTheme.leatherDark],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(BookTheme.goldMuted.opacity(0.45))
-                .frame(height: 1)
-        }
-    }
-
-    private func leatherTabButton(title: String, icon: String, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 5) {
-                Image(systemName: icon)
-                    .font(.system(size: 10))
-                Text(title)
-                    .font(BookFont.magic(11, weight: active ? .semibold : .medium))
-                    .lineLimit(1)
-            }
-            .foregroundStyle(active ? BookTheme.inkDark : BookTheme.goldBright.opacity(0.88))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4.5)
-            .background(active ? BookTheme.parchmentBase : BookTheme.leatherLight.opacity(0.42))
-            .clipShape(RoundedRectangle(cornerRadius: 5))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .stroke(active ? BookTheme.goldBright : BookTheme.goldMuted.opacity(0.35), lineWidth: 0.8)
-            )
-        }
-        .buttonStyle(.plain)
-        .fixedSize(horizontal: true, vertical: false)
     }
 
     // MARK: - Center Binding Spine
@@ -1169,7 +1376,7 @@ struct UltimatumSpellbookView: View {
 
     private var leftIndexFolio: some View {
         VStack(spacing: 0) {
-            if section == .grimoire {
+            if !isHerbarium {
                 grimoireIndexView
             } else {
                 herbariumIndexView
@@ -1321,7 +1528,7 @@ struct UltimatumSpellbookView: View {
                     }
                     .padding(.vertical, 4)
                 }
-                .onChange(of: selectedSpellId) { _, newId in
+                .onChange(of: tome.selectedSpellId) { _, newId in
                     withAnimation(.easeInOut(duration: 0.15)) {
                         proxy.scrollTo(newId, anchor: .center)
                     }
@@ -1430,9 +1637,26 @@ struct UltimatumSpellbookView: View {
                                         .foregroundStyle(BookTheme.inkDark)
                                         .lineLimit(1)
                                     if herb.isRare {
-                                        Text("Rare Wild Herb")
-                                            .font(BookFont.printItalic(10))
-                                            .foregroundStyle(BookTheme.crimsonSeal)
+                                        if !herb.harvests.isEmpty {
+                                            Text("✦ \(herb.harvests.count) site\(herb.harvests.count == 1 ? "" : "s") found")
+                                                .font(BookFont.hand(11))
+                                                .foregroundStyle(BookTheme.handInk)
+                                        } else {
+                                            Text("Rare Wild Herb")
+                                                .font(BookFont.printItalic(10))
+                                                .foregroundStyle(BookTheme.crimsonSeal)
+                                        }
+                                    } else if let best = herb.lowestQuotedPrice {
+                                        let bestPlace = herb.shops.first(where: { $0.price == best })?.place ?? ""
+                                        Text("from \(best)gp" + (bestPlace.isEmpty ? "" : " · \(bestPlace)"))
+                                            .font(BookFont.hand(11))
+                                            .foregroundStyle(BookTheme.handInk)
+                                            .lineLimit(1)
+                                    } else if !herb.shops.isEmpty {
+                                        Text("\(herb.shops.count) trader\(herb.shops.count == 1 ? "" : "s") noted")
+                                            .font(BookFont.hand(11))
+                                            .foregroundStyle(BookTheme.handInkSoft)
+                                            .lineLimit(1)
                                     }
                                 }
 
@@ -1497,9 +1721,9 @@ struct UltimatumSpellbookView: View {
                 .stroke(BookTheme.inkRule.opacity(0.45), lineWidth: 0.6)
                 .padding(14)
 
-            if section == .grimoire, let sp = activeSpell {
+            if !isHerbarium, let sp = activeSpell {
                 spellFolioPage(sp)
-            } else if section == .herbarium, let herb = activeHerb {
+            } else if isHerbarium, let herb = activeHerb {
                 herbariumFolioPage(herb)
             }
         }
@@ -1656,7 +1880,7 @@ struct UltimatumSpellbookView: View {
                                 .font(BookFont.printItalic(12.5))
                                 .foregroundStyle(BookTheme.crimsonSeal)
                             Button {
-                                section = .herbarium
+                                tome.selectChapter(.herbarium)
                             } label: {
                                 Text("→ check Herbarium")
                                     .font(BookFont.hand(13.5))
@@ -2168,8 +2392,105 @@ struct UltimatumSpellbookView: View {
                         .frame(width: 2)
                 }
 
-                // Layer 2 (Handwritten): Wild Harvest Rumors heard from NPCs in Britannia
-                if herb.isRare {
+                // Layer 2 (Handwritten): Traders & Prices (Apothecary Herbs) OR Harvest Sites & Rumors (Wild Herbs)
+                if !herb.isRare {
+                    let pricedShops = herb.shops.filter { $0.price > 0 }
+                    let cheapest = pricedShops.map(\.price).min()
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Traders & prices noted:")
+                            .font(BookFont.hand(13.5))
+                            .foregroundStyle(BookTheme.handInkSoft)
+
+                        if herb.shops.isEmpty {
+                            Text("No apothecaries noted yet — visit herb shops across Britannia and ask their prices.")
+                                .font(BookFont.hand(14.5))
+                                .foregroundStyle(BookTheme.handInkSoft.opacity(0.65))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ForEach(herb.shops) { shop in
+                                let isBest = (pricedShops.count >= 2 && shop.price > 0 && shop.price == cheapest)
+                                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                    Button {
+                                        tome.openPlace(matching: shop.place)
+                                    } label: {
+                                        Text(shop.place == "Buccaneers Den" ? "Buccaneer's Den" : shop.place)
+                                            .font(BookFont.hand(15.5))
+                                            .foregroundStyle(BookTheme.handInk)
+                                            .underline(true, color: BookTheme.handLine)
+                                    }
+                                    .buttonStyle(.plain)
+
+                                    if !shop.vendor.isEmpty {
+                                        Text("(\(shop.vendor))")
+                                            .font(BookFont.hand(13.5))
+                                            .foregroundStyle(BookTheme.handInkSoft)
+                                    }
+
+                                    Spacer(minLength: 6)
+
+                                    if shop.price > 0 {
+                                        if isBest {
+                                            Text("★ best")
+                                                .font(BookFont.hand(12.5))
+                                                .foregroundStyle(BookTheme.sageInk)
+                                        }
+                                        Text("\(shop.price) gp")
+                                            .font(BookFont.hand(16))
+                                            .foregroundStyle(isBest ? BookTheme.sageInk : BookTheme.handInk)
+                                            .rotationEffect(.degrees(-1.2))
+                                    } else {
+                                        Text("sold here (ask price)")
+                                            .font(BookFont.hand(13))
+                                            .foregroundStyle(BookTheme.handInkSoft.opacity(0.8))
+                                    }
+                                }
+                                .padding(.vertical, 1)
+                            }
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(BookTheme.sageInk.opacity(0.45))
+                            .frame(width: 2)
+                    }
+                } else {
+                    // Wild Herb: Confirmed Harvest Sites
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Confirmed harvest sites:")
+                            .font(BookFont.hand(13.5))
+                            .foregroundStyle(BookTheme.handInkSoft)
+
+                        if herb.harvests.isEmpty {
+                            Text("None harvested yet — search promising ground beneath twin new moons.")
+                                .font(BookFont.hand(14.5))
+                                .foregroundStyle(BookTheme.handInkSoft.opacity(0.65))
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            ForEach(herb.harvests) { hv in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text("✦")
+                                        .font(BookFont.hand(14))
+                                        .foregroundStyle(BookTheme.sageInk)
+                                    Text(hv.label)
+                                        .font(BookFont.hand(15))
+                                        .foregroundStyle(BookTheme.handInk)
+                                        .textSelection(.enabled)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    }
+                    .padding(.leading, 10)
+                    .padding(.vertical, 4)
+                    .overlay(alignment: .leading) {
+                        Rectangle()
+                            .fill(BookTheme.sageInk.opacity(0.5))
+                            .frame(width: 2)
+                    }
+
+                    // Wild Herb: Rumors Heard in Britannia
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Rumors heard in Britannia:")
                             .font(BookFont.hand(13.5))
@@ -2187,9 +2508,16 @@ struct UltimatumSpellbookView: View {
                                         .font(BookFont.hand(15))
                                         .foregroundStyle(BookTheme.handInk)
                                         .fixedSize(horizontal: false, vertical: true)
-                                    Text("— \(clue.speaker.isEmpty ? clue.place : "\(clue.speaker), \(clue.place)")")
-                                        .font(BookFont.hand(13))
-                                        .foregroundStyle(BookTheme.handInkSoft)
+                                    Button {
+                                        if !clue.place.isEmpty {
+                                            tome.openPlace(matching: clue.place)
+                                        }
+                                    } label: {
+                                        Text("— \(clue.speaker.isEmpty ? clue.place : "\(clue.speaker), \(clue.place)")")
+                                            .font(BookFont.hand(13))
+                                            .foregroundStyle(BookTheme.handInkSoft)
+                                    }
+                                    .buttonStyle(.plain)
                                 }
                                 .padding(.vertical, 2)
                             }
@@ -2203,9 +2531,98 @@ struct UltimatumSpellbookView: View {
                             .frame(width: 2)
                     }
                 }
+
+                // Layer 2 (Handwritten): Personal Herbarium Margin Notes (all 8 reagents)
+                herbMarginNotesSection(for: herb, isEditing: editingNoteHerbId == herb.id)
             }
             .padding(24)
         }
+    }
+
+    private func herbMarginNotesSection(for herb: HerbariumEntry, isEditing: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                HStack(spacing: 4) {
+                    Image(systemName: "pencil.tip")
+                        .font(.system(size: 10))
+                        .foregroundStyle(BookTheme.handInkSoft)
+                    Text("margin notes:")
+                        .font(BookFont.hand(13))
+                        .foregroundStyle(BookTheme.handInkSoft)
+                }
+                Spacer()
+                if !isEditing && !herb.personalNote.isEmpty {
+                    Button("edit") {
+                        draftHerbNoteText = herb.personalNote
+                        editingNoteHerbId = herb.id
+                    }
+                    .font(BookFont.hand(12.5))
+                    .foregroundStyle(BookTheme.handInkSoft)
+                    .buttonStyle(.plain)
+                }
+            }
+
+            if isEditing {
+                HStack(spacing: 6) {
+                    TextField("Jot trader prices, harvest cues, or reminders…", text: $draftHerbNoteText)
+                        .textFieldStyle(.plain)
+                        .font(BookFont.hand(15))
+                        .foregroundStyle(BookTheme.handInk)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(BookTheme.parchmentCard.opacity(0.9))
+                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4)
+                                .stroke(BookTheme.handInk.opacity(0.45), lineWidth: 0.8)
+                        )
+                        .onSubmit {
+                            refModel.saveReagentNote(herb.id, note: draftHerbNoteText)
+                            editingNoteHerbId = nil
+                        }
+
+                    Button("Save") {
+                        refModel.saveReagentNote(herb.id, note: draftHerbNoteText)
+                        editingNoteHerbId = nil
+                    }
+                    .font(BookFont.magic(11, weight: .semibold))
+                    .foregroundStyle(BookTheme.parchmentCard)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(BookTheme.handInk)
+                    .clipShape(RoundedRectangle(cornerRadius: 4))
+                    .buttonStyle(.plain)
+                }
+            } else if !herb.personalNote.isEmpty {
+                Text(herb.personalNote)
+                    .font(BookFont.hand(15.5))
+                    .foregroundStyle(BookTheme.handInk)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 3)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(BookTheme.handLine).frame(height: 0.7)
+                    }
+                    .onTapGesture {
+                        draftHerbNoteText = herb.personalNote
+                        editingNoteHerbId = herb.id
+                    }
+            } else {
+                Text("Jot a price, trader, or harvest reminder in the margin…")
+                    .font(BookFont.hand(14))
+                    .foregroundStyle(BookTheme.handInkSoft.opacity(0.58))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 3)
+                    .overlay(alignment: .bottom) {
+                        Rectangle().fill(BookTheme.handLine).frame(height: 0.7)
+                    }
+                    .onTapGesture {
+                        draftHerbNoteText = ""
+                        editingNoteHerbId = herb.id
+                    }
+            }
+        }
+        .padding(.top, 4)
     }
 
     // MARK: - Illuminated Ornaments & Helpers
@@ -2376,7 +2793,7 @@ public func zu4_swift_create_atlas_hosting_view() -> UnsafeMutableRawPointer {
 @_cdecl("zu4_swift_create_spellbook_hosting_view")
 public func zu4_swift_create_spellbook_hosting_view() -> UnsafeMutableRawPointer {
     let bits: UInt = MainActor.assumeIsolated {
-        let view = NSHostingView(rootView: UltimatumSpellbookView(refModel: UltimatumReferenceModel.shared, uiModel: UltimatumUiStateModel.shared))
+        let view = NSHostingView(rootView: UltimatumTomeView())
         return UInt(bitPattern: Unmanaged.passRetained(view).toOpaque())
     }
     return UnsafeMutableRawPointer(bitPattern: bits)!

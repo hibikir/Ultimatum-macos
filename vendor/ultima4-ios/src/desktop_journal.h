@@ -20,7 +20,9 @@ void zu4_desktop_journal_observe(const std::string &text,
                                  const std::string &topic = "");
 void zu4_desktop_journal_dialogue(const std::string &text,
                                   Person *talker,
-                                  const std::string &topic = "");
+                                  const std::string &topic = "",
+                                  const std::string &speakerOverride = "");
+void zu4_desktop_journal_vendor_dialogue(const std::string &text);
 void zu4_desktop_journal_set_conversation(Person *talker,
                                           const std::vector<std::string> &validKeywords,
                                           bool isHawkwind,

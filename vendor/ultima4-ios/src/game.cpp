@@ -2577,7 +2577,11 @@ void GameController::initScreenWithoutReloadingState()
 #ifdef ZU4_IOS
     screenMessage("Open Menu for help, saving, and exploration actions.\n");
 #else
+#ifdef ZU4_MACOS
+    screenMessage("Press Opt-h for help\n");
+#else
     screenMessage("Press Alt-h for help\n");
+#endif
 #endif
     screenPrompt();
 
@@ -4212,7 +4216,11 @@ bool GameController::keyPressed(int key) {
             screenMessage("Quit & Save...\n%d moves\n", c->saveGame->moves);
             if (c->location->context & CTX_CAN_SAVE_GAME) {
                 gameSave();
+#ifdef ZU4_MACOS
+                screenMessage("Press Cmd-Q to quit\n");
+#else
                 screenMessage("Press Alt-x to quit\n");
+#endif
             }
             else screenMessage("%cNot here!%c\n", FG_GREY, FG_WHITE);
 
@@ -4376,9 +4384,15 @@ bool GameController::keyPressed(int key) {
             pauseController.waitFor();
 
             screenMessage("\n"
+#ifdef ZU4_MACOS
+                          "Opt-Q: Main Menu\n"
+                          "Opt-V: Version\n"
+                          "Cmd-Q: Quit\n"
+#else
                           "Alt-Q: Main Menu\n"
                           "Alt-V: Version\n"
                           "Alt-X: Quit\n"
+#endif
                           "\n"
                           "\n"
                           "\n"

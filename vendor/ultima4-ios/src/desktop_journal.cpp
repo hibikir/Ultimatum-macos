@@ -190,12 +190,29 @@ void rebuildFilteredPassages() {
     g_filteredPassages.clear();
     const auto &history = g_journal.history();
     g_filteredPassages.reserve(history.size());
+    std::string prevSpeaker;
+    std::string prevPlace;
+    std::string prevTopic;
     for (int i = 0; i < (int)history.size(); ++i) {
+        std::string topicLow = toLowerCopy(history[i].topic);
+        std::string effectiveTopic = history[i].topic;
+        if ((topicLow == "yes" || topicLow == "no") &&
+            !history[i].speaker.empty() &&
+            history[i].speaker == prevSpeaker &&
+            history[i].place == prevPlace &&
+            !prevTopic.empty()) {
+            effectiveTopic = prevTopic;
+        }
+        prevSpeaker = history[i].speaker;
+        prevPlace = history[i].place;
+        if (topicLow != "yes" && topicLow != "no") {
+            prevTopic = history[i].topic;
+        }
         if (!isTrivialPassage(history[i].text)) {
             bool isClue = zu4_codex_is_quest_clue(history[i].text,
                                                   history[i].speaker,
                                                   history[i].place,
-                                                  history[i].topic);
+                                                  effectiveTopic);
             g_filteredPassages.push_back({i, isClue});
         }
     }
@@ -280,7 +297,7 @@ bool isBaseStandardKeyword(const std::string &kwLower) {
 void pushLogLine(const std::string &rawLine, int kind = 0) {
     std::string cleaned = sanitizeDisplayText(rawLine);
     if (cleaned.empty()) return;
-    if (cleaned == "Press Alt-h for help") return;
+    if (cleaned == "Press Alt-h for help" || cleaned == "Press Opt-h for help") return;
     if (!g_logLines.empty() && g_logLines.back().text == cleaned && g_logLines.back().kind == kind) {
         return;
     }

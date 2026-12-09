@@ -1224,11 +1224,39 @@ void addUniqueClue(std::vector<ClueRecord> &list,
                    const std::string &category,
                    const std::string &speaker,
                    const std::string &place,
-                   const std::string &text) {
+                   const std::string &text,
+                   bool upgradeShortTeaser = false) {
+    if (upgradeShortTeaser && !list.empty()) {
+        ClueRecord &last = list.back();
+        if (last.category == category && last.speaker == speaker &&
+            last.text.size() < 40 && text.size() > last.text.size()) {
+            last.text = text;
+            return;
+        }
+    }
     for (const auto &c : list) {
         if (c.text == text && c.speaker == speaker) return;
     }
     list.push_back({category, speaker, place, text});
+}
+
+bool isNegativeYesNoReply(const std::string &low) {
+    static const char *const kDismissals[] = {
+        "alas, i may have been able",
+        "that is too bad",
+        "too bad.",
+        "a shame",
+        "thou art a liar",
+        "i doubt that",
+        "needst not",
+        "what'ya have to ruin",
+        "that is good.",
+        "very well."
+    };
+    for (const char *d : kDismissals) {
+        if (containsSubstring(low, d)) return true;
+    }
+    return false;
 }
 
 bool isFillerPassage(const std::string &textLower) {
@@ -1315,7 +1343,7 @@ bool zu4_codex_is_quest_clue(const std::string &text,
     if (isFillerPassage(low)) return false;
 
     std::string topicLow = toLowerStr(cleanReflow(topic));
-    if (isQuestTopicName(topicLow)) {
+    if (isQuestTopicName(topicLow) && !isNegativeYesNoReply(low)) {
         return true;
     }
 
@@ -1326,6 +1354,7 @@ bool zu4_codex_is_quest_clue(const std::string &text,
         "wheel", "balloon", "sextant", "mystic", "horn", "moongate", "gate spell",
         "trammel", "felucca",
         "buried", "end of a hall", "end of the hall", "southwest corner",
+        "search ye well", "penance in a cell", "in a cell",
         "secret door", "secret passage", "treasure chamber", "knows of",
         "deceit", "despise", "destard", "wrong", "covetous", "shame", "hythloth",
         "lat-", "long-", "latitude", "longitude", "pub", "tavern", "barkeep",
@@ -1490,6 +1519,10 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
     std::string mulSource;
 
     // 3. Scan ONLY passages already witnessed by the player
+    std::string prevSpeakerLow;
+    std::string prevPlaceLow;
+    std::string prevTopicLow;
+
     for (const auto &p : journal.history()) {
         std::string speaker = p.speaker;
         std::string place = p.place;
@@ -1501,6 +1534,19 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         std::string plLow = toLowerStr(place);
         std::string topicLow = toLowerStr(cleanReflow(p.topic));
 
+        bool isYesNoFollowUp =
+            (topicLow == "yes" || topicLow == "no") &&
+            !spLow.empty() && spLow == prevSpeakerLow && plLow == prevPlaceLow &&
+            isQuestTopicName(prevTopicLow) && !isNegativeYesNoReply(low);
+        std::string effectiveTopicLow = isYesNoFollowUp ? prevTopicLow : topicLow;
+
+        // Update previous-passage tracker for the next iteration
+        prevSpeakerLow = spLow;
+        prevPlaceLow = plLow;
+        if (topicLow != "yes" && topicLow != "no") {
+            prevTopicLow = topicLow;
+        }
+
         if (!spLow.empty()) {
             for (int v = 0; v < 8; ++v) {
                 if (g_virtues[v].hasCompanion) continue;
@@ -1509,11 +1555,11 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
                 }
             }
             if (!isFillerPassage(low) &&
-                zu4_codex_is_quest_clue(text, speaker, place, p.topic)) {
+                zu4_codex_is_quest_clue(text, speaker, place, effectiveTopicLow)) {
                 clueSpeakers.insert(spLow);
                 speakerClueTexts[spLow].push_back(low);
-                if (!topicLow.empty()) {
-                    speakerClueTopics[spLow].insert(topicLow);
+                if (!effectiveTopicLow.empty()) {
+                    speakerClueTopics[spLow].insert(effectiveTopicLow);
                 }
             }
         }
@@ -1591,28 +1637,39 @@ void zu4_codex_rebuild(const TopicJournal &journal) {
         if (containsSubstring(low, "'amo'")) hasAmo = true;
         if (containsSubstring(low, "'cor'")) hasCor = true;
 
-        // --- Categorize Virtue clues ---
+        // --- Categorize Virtue clues (explicit text keywords take priority over inherited Y/N topic) ---
         int vIdx = virtueFromTextOrPlace(low, plLow);
         if (vIdx >= 0 && vIdx < 8) {
+            std::string explicitCat;
             if (containsWord(low, "mantra") || containsSubstring(low, "beh...") ||
-                (topicLow.size() >= 4 && topicLow.compare(0, 4, "mant") == 0) ||
                 containsSubstring(low, "'ahm'") || containsSubstring(low, "'mu'") ||
                 containsSubstring(low, "'ra'") || containsSubstring(low, "'cah'") ||
                 containsSubstring(low, "'summ'") || containsSubstring(low, "'om'") ||
                 containsSubstring(low, "'lum'") || containsSubstring(low, "'mul'")) {
-                addUniqueClue(g_virtues[vIdx].clues, "Mantra", speaker, place, text);
-            } else if (containsWord(low, "rune") ||
-                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "rune") == 0)) {
-                addUniqueClue(g_virtues[vIdx].clues, "Rune", speaker, place, text);
-            } else if (containsWord(low, "shrine") ||
-                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "shri") == 0)) {
-                addUniqueClue(g_virtues[vIdx].clues, "Shrine", speaker, place, text);
-            } else if (containsWord(low, "stone") || containsWord(low, kVirtueMeta[vIdx].dungeonWord) ||
-                       (topicLow.size() >= 4 && topicLow.compare(0, 4, "ston") == 0)) {
+                explicitCat = "Mantra";
+            } else if (containsWord(low, "rune")) {
+                explicitCat = "Rune";
+            } else if (containsWord(low, "shrine")) {
+                explicitCat = "Shrine";
+            } else if (containsWord(low, "stone") || containsWord(low, kVirtueMeta[vIdx].dungeonWord)) {
                 if (containsWord(low, kVirtueMeta[vIdx].stoneWord) && containsWord(low, "stone")) {
                     g_virtues[vIdx].stoneName = kVirtueMeta[vIdx].stoneName;
                 }
-                addUniqueClue(g_virtues[vIdx].clues, "Stone", speaker, place, text);
+                explicitCat = "Stone";
+            }
+
+            if (!explicitCat.empty()) {
+                addUniqueClue(g_virtues[vIdx].clues, explicitCat, speaker, place, text, isYesNoFollowUp);
+            } else if (!isNegativeYesNoReply(low)) {
+                if (effectiveTopicLow.size() >= 4 && effectiveTopicLow.compare(0, 4, "mant") == 0) {
+                    addUniqueClue(g_virtues[vIdx].clues, "Mantra", speaker, place, text, isYesNoFollowUp);
+                } else if (effectiveTopicLow.size() >= 4 && effectiveTopicLow.compare(0, 4, "rune") == 0) {
+                    addUniqueClue(g_virtues[vIdx].clues, "Rune", speaker, place, text, isYesNoFollowUp);
+                } else if (effectiveTopicLow.size() >= 4 && effectiveTopicLow.compare(0, 4, "shri") == 0) {
+                    addUniqueClue(g_virtues[vIdx].clues, "Shrine", speaker, place, text, isYesNoFollowUp);
+                } else if (effectiveTopicLow.size() >= 4 && effectiveTopicLow.compare(0, 4, "ston") == 0) {
+                    addUniqueClue(g_virtues[vIdx].clues, "Stone", speaker, place, text, isYesNoFollowUp);
+                }
             }
         }
 

@@ -1,7 +1,8 @@
 ## Project
 
 Ultimatum U4 is a native macOS modernization of Ultima IV built on the xu4
-engine. Read `docs/GOALS.md` before planning feature work. The emphasis is
+engine. Read `docs/GOALS.md` before planning feature work, and
+`docs/UI_STANDARDS.md` before changing any UI. The emphasis is
 automated journaling; features must never reveal information the player has
 not discovered.
 

@@ -18,7 +18,9 @@ cloth map, the notes players kept on paper. Modern games like Tunic and Mina
 the Hollower bring that material inside the game. We do the same, but instead
 of a NES-style pamphlet, the companion material is a **magical workbook**:
 journal and quest-log features you'd expect from a game like Skyrim, presented
-as in-world **feelies** (books, maps and notebooks) rather than menus.
+as **feelies**, the books and maps that shipped in game boxes of the era,
+rather than as menus. How feelies and the main window differ is covered in
+[UI_STANDARDS.md](UI_STANDARDS.md).
 
 ## Guiding principles
 

@@ -1,6 +1,0 @@
-{
-  "name": "@ultimatum/ui",
-  "version": "0.1.0",
-  "private": true,
-  "exports": "./src/validate-overlay-manifest.mjs"
-}

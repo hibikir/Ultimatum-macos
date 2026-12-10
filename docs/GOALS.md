@@ -35,15 +35,24 @@ plays. User data lives in `~/.xu4/` (see [macos/README.md](../macos/README.md)).
   writing never changes recorded text and never teaches the game new keywords.
 - **Topic navigation.** Discovered keywords can be reused in the current
   conversation when valid.
-- **Quest overview and reference views** (SwiftUI companion tome, codex,
-  atlas, grimoire) that summarize only clues the player has found.
+- **Quest tracking across characters.** Quest codex entries (virtues, runes,
+  mantras, shrines, stones, companions) are assembled from clues heard from
+  different NPCs, including referrals ("ask Cricket") and Y/N follow-up
+  answers that upgrade an earlier teaser. Leads show as complete only when the
+  player has the answer, and nothing is filled in ahead of discovery.
+- **Study Desk** of companion books: Quest Codex, Gazetteer (per-town
+  dossiers with merchants, wares and prices, and a Town Directory), Britannia
+  Atlas and Moongate Almanac, and the Book of Mystic Wisdom (spellbook,
+  herbarium and mixing). Each shows only what the player has found. Overworld
+  coordinates and the Atlas marker stay hidden until the party owns a Sextant.
 
 Ideas not yet done:
 - Message filters for movement, combat rolls and routine confirmations.
 - Recording signs, books, visions and inscriptions.
 - Unread indicators for newly recorded clues.
 - Plain-text export of the journal.
-- Cross-references between people, places and topics already encountered.
+- A discoverable Moongate Almanac that fills in as the player learns each gate
+  (Phase 2 of the moongate spec).
 
 ### 2. Moongate discovery for new players
 

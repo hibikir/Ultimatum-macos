@@ -1,122 +1,115 @@
-# Ultimatum Project
+# Ultimatum U4
 
-Ultimatum is a local-first platform for playing lawfully obtained or expressly
-authorized classic-game data through modern engines. This repository currently
-contains the production Ultima IV implementation for native iOS and the web,
-plus the account, cloud-save, public-site, and deployment infrastructure around
-it. The multi-game platform interfaces described in the architecture are an
-incremental extraction target, not a finished generic SDK.
+**Play Ultima IV: Quest of the Avatar natively on your iPhone or iPad, with
+touch controls.** Ultimatum U4 is an iOS port of the `zu4` engine (a clean SDL2
+fork of xu4).
 
-Public web builds are bring-your-own-data. Original Ultima IV DOS files, user
-saves, local build products, and credentials must not be committed or included
-in public packages.
+The original Ultima IV DOS game data is not included in the app or this
+repository. On a fresh install, the app offers to download it directly from the
+[authorized Ultima Dragons mirror](https://ultima.thatfleminggent.com/u4download.html),
+then validates the archive before using it. The archive is stored only in the
+app's local data container.
 
-## Repository map
+The build also downloads the Ultima IV VGA Upgrade, verifies its checksum, and
+bundles only its graphics and original readme (not its legacy MIDI drivers).
 
-- [`vendor/ultima4-ios`](vendor/ultima4-ios/) — xu4-derived C/C++ engine,
-  shared gameplay semantics, Objective-C++ iOS host, and native tests.
-- [`clients/web`](clients/web/) — Emscripten/WebAssembly engine host,
-  responsive gameplay shell, importer, local save store, and cloud client.
-- [`clients/site`](clients/site/) — public homepage and the Cloudflare package
-  that publishes the game under `/play/` with corresponding source and notices.
-- [`packages`](packages/) — versioned platform contracts being extracted around
-  proven behavior, including port descriptors, semantic sessions, imports, and
-  logical storage mappings.
-- [`ports/ultima-iv`](ports/ultima-iv/) — the first schema-validated port
-  descriptor; implementation remains in its established locations during the
-  Phase 0.5 compatibility migration.
-- [`supabase`](supabase/) — migrations and SQL tests for accounts, immutable
-  resource history, quota enforcement, administration, and feedback.
-- [`docs`](docs/) — architecture, design specifications, implementation status,
-  and dated runtime evidence.
+## 🚀 Install
 
-## Start with these documents
+Requires a **Mac** with **Xcode** and `cmake` (`brew install cmake`).
 
-1. [`docs/architecture/ULTIMATUM_PLATFORM_ARCHITECTURE.md`](docs/architecture/ULTIMATUM_PLATFORM_ARCHITECTURE.md)
-   is the canonical current-state, target-contract, and migration specification.
-2. [`docs/engineering/ULTIMATUM_ACCOUNTS_CLOUD_SAVES.md`](docs/engineering/ULTIMATUM_ACCOUNTS_CLOUD_SAVES.md)
-   describes the implemented account and cloud-storage baseline.
-3. [`docs/engineering/WEB_CLIENT_STATUS.md`](docs/engineering/WEB_CLIENT_STATUS.md)
-   summarizes the current browser client.
-4. [`docs/design/PC_to_iOS_Interface_Playbook.md`](docs/design/PC_to_iOS_Interface_Playbook.md)
-   is required reading before changing mobile UI or interaction behavior.
+From the Ultimatum repository root, copy `.env.example` to the ignored
+`.env.local` and set your bundle ID, Apple Team ID, and optional Supabase
+publishable client configuration. Existing shell environment variables take
+precedence. Signing certificates and provisioning profiles remain in Xcode and
+must never be placed in this file.
 
-When documents disagree, prefer executable code and tests, then the platform
-architecture, current status documents, and finally dated result logs. Several
-engineering files intentionally preserve chronological evidence and therefore
-contain statements superseded by later sections.
-
-## Development entry points
-
-### Web gameplay client
-
-From `clients/web`:
+**iOS Simulator** (no Apple account needed):
 
 ```sh
-npm run check
-npm test
-npm run dev
+git clone https://github.com/dmaynard51/ultima4-ios.git
+cd ultima4-ios
+ios/build-ios-sim.sh          # builds a clean app and prints run commands
 ```
 
-Building the real engine requires the pinned Emscripten toolchain and local,
-ignored Ultima IV data. See [`clients/web/README.md`](clients/web/README.md) for
-bootstrap, import, runtime-fixture, and public-build details.
-
-### Public site
-
-From `clients/site`:
+**On your iPhone/iPad** (needs a free Apple ID):
 
 ```sh
-npm run check
-npm run build
-npm test
-npm run dev
+ios/build-ios-device.sh
 ```
 
-The build consumes generated web-engine and verified media inputs. Deployment
-is a separate, explicit operation; none of the build commands deploys a site.
-See [`clients/site/README.md`](clients/site/README.md) and
-[`clients/site/CLOUDFLARE_SETUP.md`](clients/site/CLOUDFLARE_SETUP.md).
+That's it — it builds, signs, installs, and launches. On first run, tap
+**Download Game Files** to fetch and verify the original DOS data. For a free
+development profile, trust the app once under **Settings ▸ General ▸ VPN &
+Device Management**.
 
-### Native iOS client
+➡️ Touch controls: [ios/CONTROLS.md](ios/CONTROLS.md)
+(Find your Team ID: `security find-identity -v -p codesigning` — the code in parentheses.)
 
-Native builds and runtime suites require macOS, Xcode, CMake, signing for a
-physical device, and verified game data for isolated test applications. Start
-with [`vendor/ultima4-ios/README.md`](vendor/ultima4-ios/README.md),
-[`vendor/ultima4-ios/ios/CONTROLS.md`](vendor/ultima4-ios/ios/CONTROLS.md), and
-[`vendor/ultima4-ios/tests/README-mobile.md`](vendor/ultima4-ios/tests/README-mobile.md).
+## ☕ Support this port
 
-## Test prerequisites and generated files
+This iOS port is a free, open-source labor of love — porting the engine, adding
+touch controls, drawing the icon, and keeping it working takes real time. If it
+let you play Ultima IV on your phone and you'd like to say thanks, a coffee is
+hugely appreciated (and completely optional):
 
-A fresh checkout deliberately lacks ignored engine builds, public packages,
-game data, and verified VGA artifacts. Tests that inspect those products must
-run after the corresponding build or preparation step. Some web contract tests
-also compile a small C++ harness and therefore require a `c++` compiler on
-`PATH`.
+- ☕ **[Buy me a coffee (Ko-fi)](https://ko-fi.com/dmaynard)**
+- 💜 **[GitHub Sponsors](https://github.com/sponsors/dmaynard51)**
 
-The checked-in Node test scripts use shell globs. On Windows PowerShell, expand
-the files explicitly:
+## TestFlight
 
-```powershell
-$files = Get-ChildItem tests\*.test.cjs | ForEach-Object FullName
-node --test $files
+With Xcode signed in to an Apple account that has App Store Connect access for
+the selected team:
+
+```sh
+ZU4_IOS_BUILD_NUMBER=1 ios/upload-testflight.sh
 ```
 
-For the site, use `*.test.mjs` instead. Syntax-only checks do not require the
-generated engine or public package.
+The script creates and uploads an App Store archive named **Ultimatum U4**. It
+deliberately excludes the original Ultima IV DOS game data; TestFlight installs
+exercise the same first-run download as a clean local install. Increment
+`ZU4_IOS_BUILD_NUMBER` for each upload. Supply the App Store bundle identifier
+as `ZU4_IOS_BUNDLE_ID` through the ignored root `.env.local`.
 
-## Compatibility and release invariants
+You supply nothing but a Mac — none of the original DOS game data is included in
+this repository or the distributed app.
 
-- Preserve existing browser installations, native slots, and `.u4save` version
-  1 import/export unless an explicitly approved migration says otherwise.
-- Publish imports and saves atomically and retain the last validated generation
-  after failure.
-- Keep game rules and action legality in the engine; clients submit semantic
-  intent and render declared capabilities.
-- Keep local play and saves usable without an account. Save sync and private
-  game-data upload are separate, explicit actions.
-- Exercise changed gameplay in the real engine and applicable UI, including
-  cancellation and return to main controls. Builds and unit tests alone do not
-  establish feature completion.
-- Keep production, QA, and local browser origins isolated. Verify both backend
-  migration state and the deployed frontend before reporting cloud availability.
+---
+
+Everything below is the original upstream zu4 README (desktop builds).
+
+# Zesty Ultima IV
+
+This is a cleaned up, modernized fork of "xu4".
+
+### WARNING
+This codebase is probably broken in a lot of ways.
+I am not looking for code contributions right now,
+as I am trying to realize my vision for the project
+before accepting outside assistance. However, any
+suggestions or bug reports are welcome.
+
+#### How to Compile
+Currently, the following dependencies are required:
+libsdl2, libxml2
+```
+make
+```
+
+#### Where to Get Game Files
+```
+https://ultima.thatfleminggent.com/u4download.html
+http://www.moongates.com/u4/upgrade/Upgrade.htm
+```
+Direct Links:
+```
+https://ultima.thatfleminggent.com/ultima4.zip
+http://prdownloads.sourceforge.net/xu4/u4upgrad.zip?download
+http://www.moongates.com/u4/upgrade/files/u4upgrad.zip
+```
+
+#### Project Goals
+* Greatly simplify the codebase
+* Remove all external dependencies from the engine
+* Make the engine simple to plug into any framework
+* Convert from ugly C++ to beautiful C
+* Make it "Just Work"

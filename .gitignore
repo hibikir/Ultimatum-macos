@@ -28,3 +28,16 @@ clients/site/.cache/
 *.log
 *.tmp
 *~
+debug/
+ultima4/
+*.o
+u4upgrad.zip
+ultima4.zip
+u4
+
+# iOS build output
+ios/build/
+macos/build/
+graphics/fmtowns/
+u4data/
+ultima4/

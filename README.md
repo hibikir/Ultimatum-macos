@@ -113,3 +113,7 @@ http://www.moongates.com/u4/upgrade/files/u4upgrad.zip
 * Make the engine simple to plug into any framework
 * Convert from ugly C++ to beautiful C
 * Make it "Just Work"
+
+## License
+
+GPL-2.0-or-later, as a derivative of xu4. See [LICENSE](LICENSE) and [NOTICE](NOTICE) for details and third-party credits. No Ultima IV game data is included.

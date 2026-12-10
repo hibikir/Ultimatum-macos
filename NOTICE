@@ -1,0 +1,56 @@
+Ultimatum U4
+============
+
+Ultimatum U4 is a native macOS port of Ultima IV: Quest of the Avatar. It is
+free software, licensed under the GNU General Public License, version 2 or (at
+your option) any later version. See LICENSE for the full text.
+
+It is a derivative work of xu4 and its SDL2 fork, so the combined program is
+distributed under the GPL. Contributions are welcome, and anyone may take the
+project in a different direction under the terms of that license.
+
+Components and their origins
+----------------------------
+
+xu4 (GPL-2.0-or-later)
+    The game engine in src/ derives from xu4, an open-source reimplementation
+    of Ultima IV. Copyright (C) 2002-2012 the xu4 developers listed in AUTHORS.
+    Many source files retain their original xu4 headers.
+
+zu4 (SDL2 fork of xu4)
+    The SDL2 port and related engine changes were made by Emre Motan and
+    other contributors to the zu4 / ultima4-ios fork.
+
+Ultimatum macOS app (GPL-2.0-or-later)
+    The macOS application layer in macos/ (SwiftUI/AppKit journal, codex,
+    tome and reference views, and the Objective-C++ bridge) and related
+    engine changes are Copyright (C) 2026 Jorge Montero.
+
+Third-party code bundled in this repository
+-------------------------------------------
+
+miniz        deps/miniz     Rich Geldreich et al.      MIT / public domain
+yxml         deps/yxml      Copyright (c) 2013-2014 Yoran Heling   MIT
+stb_image    src/stb_image.h    Sean Barrett et al.    MIT or public domain
+stb_vorbis   src/stb_vorbis.c   Sean Barrett et al.    public domain
+cmixer       src/cmixer.c   Copyright (c) 2017 rxi     MIT
+
+Each file's own header carries the complete license text. These licenses are
+compatible with the GPL.
+
+Game data and assets
+--------------------
+
+Ultima IV and its trademarks belong to their owners (Electronic Arts / Origin
+Systems). This project is an unofficial, non-commercial fan modification and
+is not affiliated with or endorsed by them.
+
+No original Ultima IV game data is included in this repository. You must
+supply your own copy of the DOS data (placed in ultima4/, which is gitignored).
+The Ultima IV VGA Upgrade is a separate community work and is not covered by
+this repository's license; see its own readme.
+
+Graphics, sound and music files under graphics/, sound/, music/ and misc/
+were inherited from upstream xu4. Their individual licenses have not been
+audited here. See the documentation in those directories and in the upstream
+xu4 project before redistributing them separately.

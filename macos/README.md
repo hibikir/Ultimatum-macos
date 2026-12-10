@@ -21,15 +21,15 @@ game canvas.
 ## Expected Local Data Files
 
 Original commercial game data and extracted artwork are **never committed to
-git** (all paths below are already in `vendor/ultima4-ios/.gitignore`). Run all
-commands from `vendor/ultima4-ios/`.
+git** (all paths below are already in `.gitignore`). Run all
+commands from ``.
 
 ### 1. Required: Original *Ultima IV* DOS Data
 
 Place your legally obtained DOS *Ultima IV* files in:
 
 ```
-vendor/ultima4-ios/ultima4/
+ultima4/
 ```
 
 Expected contents include `AVATAR.EXE`, `TITLE.EXE`, `WORLD.MAP`, `*.TLK`,
@@ -48,7 +48,7 @@ cp -R /path/to/your/ultima_4/. ultima4/
 Place the graphics-only VGA upgrade archive at:
 
 ```
-vendor/ultima4-ios/u4upgrad.zip
+u4upgrad.zip
 ```
 
 You can download, SHA-256 verify, and repack only the graphics (stripping legacy
@@ -70,7 +70,7 @@ Tarot cards. If you own the Fujitsu FM Towns *Ultima IV* CD image (`.cue`/`.bin`
 Mode 1/2352 Track 1), you can extract the 15-bit intro artwork into:
 
 ```
-vendor/ultima4-ios/graphics/fmtowns/
+graphics/fmtowns/
 ```
 
 Run the included extractor directly against Track 1 (no disk mounting needed):
@@ -103,7 +103,7 @@ assets.
 
 ### Bundled Repository Assets (Automatic)
 
-These directories are already in `vendor/ultima4-ios/` and are copied into
+These directories are already in `` and are copied into
 `UltimatumU4.app/Contents/Resources/` automatically during the build:
 
 - `conf/` — XML game, tile, and graphics definitions
@@ -115,7 +115,7 @@ These directories are already in `vendor/ultima4-ios/` and are copied into
 
 ## Building & Running
 
-From `vendor/ultima4-ios/`:
+From ``:
 
 ```sh
 make -f macos/Makefile.macos -j8

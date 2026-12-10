@@ -16,8 +16,8 @@ Even more importantly, vanilla Ultima IV contains **no NPC** who explains the Tr
 ## 2. Phase 1: Moongate Traveler Dialogue Overlay (Implemented)
 
 ### Architecture
-- **Files:** `vendor/ultima4-ios/src/dialogue_patches.h`, `vendor/ultima4-ios/src/dialogue_patches.cpp`
-- **Hook point:** `CityMapLoader::load()` in `vendor/ultima4-ios/src/maploader.cpp`, immediately after `U4TlkDialogueLoader::load()` populates each `Dialogue*`.
+- **Files:** `src/dialogue_patches.h`, `src/dialogue_patches.cpp`
+- **Hook point:** `CityMapLoader::load()` in `src/maploader.cpp`, immediately after `U4TlkDialogueLoader::load()` populates each `Dialogue*`.
 - **Invariants:**
   - Never modifies `.TLK` files on disk.
   - Preserves all original keywords, `ResponsePart::ASK` question triggers, `ResponsePart::END`, and `HUMBLE`/`BRAGGED` flags (extra text is always inserted *before* command parts).

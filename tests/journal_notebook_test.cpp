@@ -1,5 +1,4 @@
 #include "journal_notebook.h"
-#include "save_snapshot.h"
 #include <cassert>
 #include <fstream>
 #include <cstdio>
@@ -47,20 +46,6 @@ int main() {
     assert(book.save(file));
     assert(!book.save(root + "/missing/book"));
     assert(restored.load(file) && restored.notes().size() == 2);
-    // Checkpoint snapshots retain distinct notebooks and recover them together.
-    auto first = SaveSnapshot::begin(root);
-    assert(book.save(first + "journal-notebook.dat"));
-    assert(SaveSnapshot::publish(root, first, {"journal-notebook.dat"}));
-    auto second = SaveSnapshot::begin(root);
-    assert(JournalNotebook().save(second + "journal-notebook.dat"));
-    assert(SaveSnapshot::publish(root, second, {"journal-notebook.dat"}));
-    assert(restored.load(SaveSnapshot::current(root) + "journal-notebook.dat") && restored.notes().empty());
-    assert(restored.load(first + "journal-notebook.dat") && restored.notes().size() == 2);
-    std::string previousName = first.substr(root.size() + 1); previousName.pop_back();
-    assert(SaveSnapshot::writePointer(root, "CURRENT", previousName));
-    assert(restored.load(SaveSnapshot::current(root) + "journal-notebook.dat") && restored.favorite(passage));
-    SaveSnapshot::retainRecent(root, second);
-    assert(restored.load(first + "journal-notebook.dat") && restored.notes().size() == 2);
     std::remove(file.c_str());
     // Exercise both limits without truncating existing user data.
     JournalNotebook limits;
@@ -69,10 +54,5 @@ int main() {
         assert(limits.setNote(0, "", "Note " + std::to_string(i)));
     }
     assert(!limits.toggleFavorite("overflow") && !limits.setNote(0, "", "overflow"));
-    for (const auto &generation : {first, second}) {
-        std::remove((generation + "journal-notebook.dat").c_str());
-        rmdir(generation.c_str());
-    }
-    std::remove((root + "/CURRENT").c_str()); std::remove((root + "/PREVIOUS").c_str());
     rmdir(root.c_str());
 }

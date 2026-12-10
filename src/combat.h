@@ -16,14 +16,6 @@ struct Creature;
 struct MoveEvent;
 struct Weapon;
 
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-struct MobileCombatTarget {
-    Coords coords;
-    Direction direction;
-    int distance;
-    Creature *creature;
-};
-#endif
 
 typedef enum {
     CA_ATTACK,
@@ -85,16 +77,6 @@ public:
     bool rangedAttack(const Coords &coords, Creature *attacker);
     void rangedMiss(const Coords &coords, Creature *attacker);
     bool returnWeaponToOwner(const Coords &coords, int distance, int dir, const weapon_t *weapon);
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    std::vector<MobileCombatTarget> mobileAttackTargets();
-    bool mobileSelectTarget(const Coords &coords);
-    bool mobileCycleTarget(int step);
-    bool mobileSelectedTarget(MobileCombatTarget *target);
-    void mobileClearTarget();
-    bool mobileLastAttackTarget(MobileCombatTarget *target);
-    bool mobilePrepareLastAttack();
-    bool mobileHasTargetPreparation() const { return mobileTargetSelected || mobileRepeatWeapon; }
-#endif
 
     /**
      * Static member functions
@@ -130,13 +112,6 @@ protected:
 
 private:
     bool performAttack(Direction dir, int range);
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    bool mobileTargetSelected = false;
-    Coords mobileTargetCoords = {0, 0, 0};
-    uint64_t mobileTargetIdentity = 0;
-    const weapon_t *mobileRepeatWeapon = nullptr;
-    MobileCombat::LastAttack mobileLastAttacks[AREA_PLAYERS];
-#endif
     CombatController(const CombatController&);
     const CombatController &operator=(const CombatController&);
 };

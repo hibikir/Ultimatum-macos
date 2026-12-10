@@ -6,80 +6,15 @@
 #include <ctime>
 
 #include "event.h"
-#ifdef ZU4_WEB
-#include <emscripten.h>
-#include <cstdint>
-#include "web_action_event.h"
-#endif
 
 #include "context.h"
 #include "error.h"
 #include "u4_sdl.h"
 #include "video.h"
-#ifdef ZU4_IOS
-#include "native_engine_session.h"
-#include "zu4_ios_ui.h"
-#include "topic_panel.h"
-#include <stdint.h>
-#endif
-#ifdef ZU4_MACOS
 #include "macos_host.h"
 #include "desktop_journal.h"
 #include "desktop_ui.h"
-#endif
 
-#ifdef ZU4_IOS
-static NativeEngineSession::Session nativeEngineSession;
-
-static void applyNativeSessionTransition(const NativeEngineSession::Transition &transition) {
-    using namespace NativeEngineSession;
-    if (includes(transition.actions, PAUSE))
-        eventHandler->getTimer()->stop();
-    if (includes(transition.actions, CHECKPOINT))
-        zu4_mobile_lifecycle_background();
-    if (includes(transition.actions, RESUME)) {
-        // Preserve the established ordering: reset idle time before timer
-        // production resumes, then let the engine refresh its native UI.
-        if (c) c->lastCommandTime = time(NULL);
-        eventHandler->getTimer()->start();
-        zu4_mobile_lifecycle_foreground();
-    }
-    // SDL_QUIT consumes SHUTDOWN after the ordered durability actions above.
-}
-
-static bool handleMobileLifecycle(const SDL_Event &event) {
-    using namespace NativeEngineSession;
-    Transition transition{false, NONE, nativeEngineSession.state()};
-    switch (event.type) {
-    case SDL_APP_WILLENTERBACKGROUND:
-        transition = nativeEngineSession.handle(LifecycleEvent::WILL_ENTER_BACKGROUND);
-        break;
-    case SDL_APP_DIDENTERBACKGROUND:
-        transition = nativeEngineSession.handle(LifecycleEvent::DID_ENTER_BACKGROUND);
-        break;
-    case SDL_APP_WILLENTERFOREGROUND:
-        transition = nativeEngineSession.handle(LifecycleEvent::WILL_ENTER_FOREGROUND);
-        break;
-    case SDL_APP_DIDENTERFOREGROUND:
-        transition = nativeEngineSession.handle(LifecycleEvent::DID_ENTER_FOREGROUND);
-        break;
-    default: return false;
-    }
-    applyNativeSessionTransition(transition);
-    return transition.handled;
-}
-
-static bool mobileInputBlocked(const SDL_Event &event) {
-    if (!nativeEngineSession.blocksInput()) return false;
-    return event.type == SDL_KEYDOWN || event.type == SDL_KEYUP ||
-        (event.type == SDL_USEREVENT &&
-         (event.user.code == 0 || event.user.code == ZU4_IOS_ACTION_EVENT));
-}
-
-static void shutdownNativeEngineSession() {
-    applyNativeSessionTransition(nativeEngineSession.shutdown());
-}
-#endif
 
 extern bool verbose, quit;
 extern int eventTimerGranularity;
@@ -302,15 +237,7 @@ static void handleKeyDownEvent(const SDL_Event &event, Controller *controller, u
 
     /* A held hardware/controller direction may keep moving, but must never
      * repeatedly reopen a door or restart a conversation. */
-#ifdef ZU4_IOS
-    bool movementKey = event.key.keysym.sym == SDLK_UP || event.key.keysym.sym == SDLK_DOWN ||
-        event.key.keysym.sym == SDLK_LEFT || event.key.keysym.sym == SDLK_RIGHT;
-    if (movementKey) zu4_mobile_set_bump_input_eligible(event.key.repeat == 0);
-#endif
     processed = controller->notifyKeyPressed(key);
-#ifdef ZU4_IOS
-    if (movementKey) zu4_mobile_set_bump_input_eligible(1);
-#endif
 
     if (processed) {
         if (updateScreen)
@@ -342,18 +269,10 @@ void EventHandler::sleep(unsigned int usec) {
     while (stopUserInput) {
         SDL_Event event;
         while (SDL_PollEvent(&event)) {
-#ifdef ZU4_IOS
-            if (handleMobileLifecycle(event)) continue;
-            if (mobileInputBlocked(event)) continue;
-            if ((zu4_ios_native_text_input_active() || zu4_journal_panel_is_visible()) &&
-                (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)) continue;
-#endif
-#ifdef ZU4_MACOS
             if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
                 (zu4_macos_text_input_active() || (event.key.keysym.mod & KMOD_GUI))) {
                 continue;
             }
-#endif
 			switch (event.type) {
 			default:
 				break;
@@ -370,21 +289,13 @@ void EventHandler::sleep(unsigned int usec) {
 				}
 				break;
 			case SDL_QUIT:
-			#ifdef ZU4_IOS
-				shutdownNativeEngineSession();
-			#endif
 				::exit(0);
 				break;
 			}
 		}
 		zu4_ogl_swap();
-#ifdef ZU4_MACOS
 		zu4_desktop_journal_notify_location();
 		zu4_desktop_ui_tick();
-#endif
-#ifdef ZU4_WEB
-        emscripten_sleep(1);
-#endif
 	}
 }
 
@@ -397,18 +308,10 @@ void EventHandler::run() {
 
         while (!ended && !controllerDone && SDL_PollEvent(&event)) {
             if (ended || controllerDone) break;
-#ifdef ZU4_IOS
-            if (handleMobileLifecycle(event)) continue;
-            if (mobileInputBlocked(event)) continue;
-            if ((zu4_ios_native_text_input_active() || zu4_journal_panel_is_visible()) &&
-                (event.type == SDL_KEYDOWN || event.type == SDL_KEYUP)) continue;
-#endif
-#ifdef ZU4_MACOS
             if ((event.type == SDL_KEYDOWN || event.type == SDL_KEYUP) &&
                 (zu4_macos_text_input_active() || (event.key.keysym.mod & KMOD_GUI))) {
                 continue;
             }
-#endif
 			switch (event.type) {
 			default:
 				break;
@@ -417,50 +320,17 @@ void EventHandler::run() {
 				break;
 
 			case SDL_USEREVENT:
-			#ifdef ZU4_WEB
-				if (event.user.code == ZU4_WEB_ACTION_CONTEXT ||
-				    event.user.code == ZU4_WEB_ACTION_ADJACENT ||
-				    event.user.code == ZU4_WEB_ACTION_PROMPT ||
-                    event.user.code == ZU4_WEB_ACTION_TEST ||
-                    event.user.code == ZU4_WEB_ACTION_MENU ||
-                    event.user.code == ZU4_WEB_ACTION_WALK_START ||
-                    event.user.code == ZU4_WEB_ACTION_WALK_STEP ||
-                    event.user.code == ZU4_WEB_ACTION_CHECKPOINT ||
-                    (event.user.code > ZU4_WEB_ACTION_GAMEPLAY_BASE &&
-                     event.user.code <= ZU4_WEB_ACTION_GAMEPLAY_END)) {
-					zu4_web_dispatch_action(event.user.code,
-					    static_cast<int>(reinterpret_cast<intptr_t>(event.user.data1)));
-					break;
-				}
-			#endif
-			#ifdef ZU4_IOS
-				if (event.user.code == ZU4_IOS_ACTION_EVENT) {
-					zu4_mobile_perform_action((int)(intptr_t)event.user.data1,
-					                          (int)(intptr_t)event.user.data2);
-					break;
-				}
-			#endif
 				eventHandler->getTimer()->tick();
 				break;
 
 			case SDL_QUIT:
-			#ifdef ZU4_IOS
-				shutdownNativeEngineSession();
-			#endif
 				::exit(0);
 				break;
 			}
 		}
 		zu4_ogl_swap();
-#ifdef ZU4_MACOS
 		zu4_desktop_journal_notify_location();
 		zu4_desktop_ui_tick();
-#endif
-#ifdef ZU4_WEB
-        // The native clients own their blocking event loops. Asyncify yields
-        // the browser build here so rendering, input, and timers can progress.
-        emscripten_sleep(1);
-#endif
 	}
 }
 

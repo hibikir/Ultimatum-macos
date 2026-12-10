@@ -9,9 +9,6 @@
 #include <vector>
 
 #include "movement.h"
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-#include "mobile_combat.h"
-#endif
 
 struct CombatController;
 struct ConfigElement;
@@ -144,9 +141,6 @@ struct Creature : public Object {
 
 public:
     Creature(MapTile tile = MapTile(0));
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    MobileCombat::Identity mobileCombatIdentity;
-#endif
 
     void load(const ConfigElement &conf);
 

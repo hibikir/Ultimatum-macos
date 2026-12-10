@@ -16,9 +16,6 @@
 #include "portal.h"
 #include "screen.h"
 #include "u4.h"
-#ifdef ZU4_WEB
-#include "web_prompt.h"
-#endif
 
 int cycles, completedCycles;
 static char *shrineAdvice[24];
@@ -68,9 +65,6 @@ void Shrine::setMantra(std::string m)    { mantra = m; }
  * Enter the shrine
  */
 void Shrine::enter() {
-#ifdef ZU4_WEB
-    WebInteractionScope webInteraction;
-#endif
 
     U4FILE *avatar = u4fopen("avatar.exe");
     if (!avatar)
@@ -160,9 +154,6 @@ void Shrine::askMantra() {
     screenMessage("\nMantra: ");
     std::string mantra;
     mantra = gameGetMantraInput();
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    if (mantra.empty()) { eject(); return; }
-#endif
     screenMessage("\n");
 
     if (strcasecmp(mantra.c_str(), getMantra().c_str()) != 0) {
@@ -187,38 +178,14 @@ void Shrine::askMantra() {
             screenMessage("\nThy thoughts are pure. "
                           "Thou art granted a vision!\n");
 
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        std::string message = elevated ? "Thou hast achieved partial Avatarhood in the Virtue of " +
-            std::string(getVirtueName(getVirtue())) + "." : "Thy thoughts are pure. Thou art granted a vision!";
-        gameGetVendorChoice("", message, true);
-#else
         ReadChoiceController::get("");
-#endif
         showVision(elevated);
-#ifdef ZU4_IOS
-        if (!elevated) {
-            std::string advice = shrineAdvice[getVirtue() * 3 + completedCycles - 1];
-            const std::string shrine = "Shrine of " + std::string(getVirtueName(getVirtue()));
-            gameRecordRevealedText(advice, "Vision at the " + shrine, "", shrine, "vision", "");
-            gameGetVendorChoice("", advice, true);
-        } else ReadChoiceController::get(""); // Keep the original rune image visible.
-#elif defined(ZU4_WEB)
-        if (!elevated) {
-            std::string advice = shrineAdvice[getVirtue() * 3 + completedCycles - 1];
-            const std::string shrine = "Shrine of " + std::string(getVirtueName(getVirtue()));
-            gameRecordRevealedText(advice,"Vision at the " + shrine,"",shrine,"vision","");
-            gameGetVendorChoice("", advice, true);
-        } else gameGetVendorChoice("", "Thou art granted a vision!", true);
-#elif defined(ZU4_MACOS)
         if (!elevated) {
             std::string advice = shrineAdvice[getVirtue() * 3 + completedCycles - 1];
             const std::string shrine = "Shrine of " + std::string(getVirtueName(getVirtue()));
             gameRecordRevealedText(advice, "Vision at the " + shrine, "", shrine, "vision", "");
         }
         ReadChoiceController::get("");
-#else
-        ReadChoiceController::get("");
-#endif
         gameSetViewMode(VIEW_NORMAL);
         eject();
     }

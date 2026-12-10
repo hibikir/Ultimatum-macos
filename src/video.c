@@ -34,12 +34,7 @@
 #include "settings.h"
 #include "u4_sdl.h"
 
-#ifdef ZU4_IOS
-#include "zu4_ios_ui.h"
-#endif
-#ifdef ZU4_MACOS
 #include "macos_host.h"
-#endif
 
 static SDL_Window *window = NULL;
 static SDL_Renderer *renderer = NULL;
@@ -50,27 +45,6 @@ void zu4_ogl_swap() {
 	if (!renderer || !texture || !screen) { return; }
 
 	SDL_UpdateTexture(texture, NULL, screen->pixels, SCREEN_WIDTH * 4);
-#ifdef ZU4_IOS
-    char status[256];
-    int width, height;
-    SDL_Rect destination;
-    SDL_GetRendererOutputSize(renderer, &width, &height);
-    int active = zu4_mobile_world_status(status, sizeof(status));
-    if (zu4_ios_world_rect(&destination, width, height, active ? status : NULL)) {
-        SDL_Rect world = {8, 8, 176, 176};
-        SDL_RenderSetLogicalSize(renderer, 0, 0);
-        SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, &world, &destination);
-    } else if (!active && zu4_ios_title_rect(&destination, width, height)) {
-        SDL_RenderSetLogicalSize(renderer, 0, 0);
-        SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, NULL, &destination);
-    } else {
-        SDL_RenderSetLogicalSize(renderer, SCREEN_WIDTH, SCREEN_HEIGHT);
-        SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, NULL, NULL);
-    }
-#elif defined(ZU4_MACOS)
 	int width, height;
 	SDL_Rect source, destination;
 	SDL_GetRendererOutputSize(renderer, &width, &height);
@@ -87,10 +61,6 @@ void zu4_ogl_swap() {
 	} else {
 		SDL_RenderCopy(renderer, texture, NULL, NULL);
 	}
-#else
-	SDL_RenderClear(renderer);
-	SDL_RenderCopy(renderer, texture, NULL, NULL);
-#endif
 	SDL_RenderPresent(renderer);
 }
 
@@ -101,15 +71,8 @@ void zu4_video_init() {
 
 	atexit(SDL_Quit);
 
-#ifndef ZU4_MACOS
-	SDL_ShowCursor(SDL_DISABLE);
-#endif
 	SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0"); /* nearest-neighbour */
 
-#ifdef ZU4_IOS
-    SDL_SetHint(SDL_HINT_ORIENTATIONS, "Portrait LandscapeLeft LandscapeRight");
-#endif
-#ifdef ZU4_MACOS
 	int scale = settings.scale > 0 ? settings.scale : 3;
 	int initW = SCREEN_WIDTH * scale + 380;
 	int initH = SCREEN_HEIGHT * scale;
@@ -118,12 +81,6 @@ void zu4_video_init() {
 		SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED,
 		initW, initH,
 		SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
-#else
-	window = SDL_CreateWindow("Ultima IV",
-		SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED,
-		SCREEN_WIDTH * settings.scale, SCREEN_HEIGHT * settings.scale,
-		SDL_WINDOW_SHOWN);
-#endif
 
 	renderer = SDL_CreateRenderer(window, -1,
 		SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
@@ -139,19 +96,12 @@ void zu4_video_init() {
 	texture = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32,
 		SDL_TEXTUREACCESS_STREAMING, SCREEN_WIDTH, SCREEN_HEIGHT);
 
-#ifdef ZU4_IOS
-	zu4_ios_setup_ui(window);
-#endif
-#ifdef ZU4_MACOS
 	SDL_StopTextInput();
 	zu4_macos_setup_ui(window);
-#endif
 }
 
 void zu4_video_deinit() {
-#ifdef ZU4_MACOS
 	zu4_macos_teardown_ui();
-#endif
 	if (texture) { SDL_DestroyTexture(texture); texture = NULL; }
 	if (renderer) { SDL_DestroyRenderer(renderer); renderer = NULL; }
 	if (window) { SDL_DestroyWindow(window); window = NULL; }

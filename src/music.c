@@ -39,9 +39,6 @@ static int active_pack = -1;
 
 static SDL_AudioSpec *spec, *obtained;
 static SDL_mutex *audio_mutex;
-#ifdef ZU4_WEB
-static SDL_AudioDeviceID web_audio_device;
-#endif
 
 static cm_Source *track[TRACK_MAX];
 
@@ -184,28 +181,11 @@ void zu4_music_init() {
 	spec->freq = 44100;
 	spec->format = AUDIO_S16SYS;
 	spec->silence = 0;
-#ifdef ZU4_WEB
-	/* Emscripten's SDL2 backend runs its ScriptProcessor callback on the
-	 * browser main thread. A 512-frame buffer gives a phone only ~11 ms of
-	 * headroom at 44.1 kHz, so normal layout/rendering work causes underruns.
-	 * 4096 frames trades a little latency for stable music and effects. */
-	spec->samples = 4096;
-#else
 	spec->samples = 512;
-#endif
 	spec->userdata = 0;
 	spec->callback = zu4_audio_cb;
 	
-#ifdef ZU4_WEB
-	/* Keep the callback's signed-16 stereo contract. Web Audio requires F32;
-	 * SDL must convert it rather than returning F32 to our Int16 mixer. Only
-	 * frequency/buffer changes are safe, and the mixer uses the obtained rate. */
-	web_audio_device = SDL_OpenAudioDevice(NULL, 0, spec, obtained,
-		SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_SAMPLES_CHANGE);
-	if (!web_audio_device) {
-#else
 	if (SDL_OpenAudio(spec, obtained) < 0) {
-#endif
 		zu4_error(ZU4_LOG_WRN, "Couldn't open audio: %s\n", SDL_GetError());
 		free(spec); free(obtained); obtained = NULL;
 		SDL_DestroyMutex(audio_mutex); audio_mutex = NULL;
@@ -214,11 +194,6 @@ void zu4_music_init() {
 	free(spec);
 	
 	cm_init(obtained->freq);
-#ifdef ZU4_WEB
-	/* Leave headroom for music plus effects and avoid full-scale browser output.
-	 * This applies even to previously saved 100% volume preferences. */
-	cm_set_master_gain(0.25);
-#endif
 	cm_set_lock(lock_handler);
 	
 	if (!select_pack(settings.soundtrack, false)) select_pack(ZU4_SOUNDTRACK_HURIN, false);
@@ -226,20 +201,11 @@ void zu4_music_init() {
 	
 	zu4_music_vol((double)settings.musicVol / MAX_VOLUME);
 	
-#ifdef ZU4_WEB
-	SDL_PauseAudioDevice(web_audio_device, 0);
-#else
 	SDL_PauseAudio(0);
-#endif
 }
 
 void zu4_music_deinit() {
-#ifdef ZU4_WEB
-	if (web_audio_device) SDL_CloseAudioDevice(web_audio_device);
-	web_audio_device = 0;
-#else
 	SDL_CloseAudio();
-#endif
 	destroy_tracks(track);
 	free(obtained);
 	obtained = NULL;

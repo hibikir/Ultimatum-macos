@@ -126,10 +126,6 @@ int usePortalAt(Location *location, Coords coords, PortalTriggerAction action) {
         location->coords = portal->start;
 
     else {
-#ifdef ZU4_IOS
-        if (location->map->isWorldMap() && action == ACTION_ENTER)
-            gameDiscoverWorldPlace(coords, destination);
-#endif
         game->setMap(destination, portal->saveLocation, portal);
         zu4_music_play(c->location->map->music);
     }

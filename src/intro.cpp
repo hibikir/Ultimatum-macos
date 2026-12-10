@@ -10,17 +10,7 @@
 
 #include "intro.h"
 #include "game.h"
-#ifdef ZU4_WEB
-#include "web_prompt.h"
-#endif
-#ifdef ZU4_IOS
-#include "topicjournal.h"
-static bool mobileIntroMenuShowing = false;
-extern "C" void zu4_mobile_account_from_title(void);
-#endif
-#ifdef ZU4_MACOS
 #include "desktop_journal.h"
-#endif
 
 #include "error.h"
 #include "imagemgr.h"
@@ -289,15 +279,6 @@ bool IntroController::init() {
     binData->load();
 
 	bool skipInitialTitles = bSkipTitles;
-#ifdef ZU4_IOS
-	// The animated title remains available from the native menu. On touch,
-	// start at actionable choices rather than requiring an unexplained Return.
-	skipInitialTitles = true;
-	mobileIntroMenuShowing = false;
-#elif defined(ZU4_WEB)
-    // The HTML title owns New Game / Continue; creation keeps the original story.
-    skipInitialTitles = true;
-#endif
 	if (skipInitialTitles)
     {
         // the init() method is called again from within the
@@ -382,25 +363,10 @@ bool IntroController::keyPressed(int key) {
     case INTRO_MENU:
         switch (key) {
         case 'i':
-#ifdef ZU4_IOS
-            if (!gameChooseSaveSlotForNewGame()) break;
-#endif
             errorMessage.erase();
             initiateNewGame();
             break;
         case 'j':
-#ifdef ZU4_IOS
-        {
-            SaveSlotSelectionResult selection = gameChooseSaveSlotForJourney();
-            if (selection == SAVE_SLOT_SELECTION_NEW_GAME) {
-                if (!gameChooseSaveSlotForNewGame()) break;
-                errorMessage.erase();
-                initiateNewGame();
-                break;
-            }
-            if (selection != SAVE_SLOT_SELECTION_SELECTED) break;
-        }
-#endif
             journeyOnward();
             break;
         case 'r':
@@ -637,12 +603,6 @@ void IntroController::drawAbacusBeads(int row, int selectedVirtue, int rejectedV
 void IntroController::updateScreen() {
     screenHideCursor();
 
-#ifdef ZU4_IOS
-    // The mobile intro jumps directly from the startup progress display to
-    // this menu. Its two legacy background slices do not cover the narrow gap
-    // between them, so clear the complete framebuffer before composing them.
-    backgroundArea.clear();
-#endif
 
     switch (mode) {
     case INTRO_MAP:
@@ -717,16 +677,7 @@ void IntroController::initiateNewGame() {
 
     drawBeasties();
 
-#ifdef ZU4_IOS
-    std::string nameBuffer = gameGetCharacterName();
-#elif defined(ZU4_WEB)
-    std::string nameBuffer = webReadPrompt("text", "Name your Avatar",
-        "By what name shalt thou be known in this world and time? (12 characters)",
-        {{"\033", "Cancel creation"}}, 12, true);
-    if (nameBuffer.find_first_not_of(' ') == std::string::npos) nameBuffer.clear();
-#else
     std::string nameBuffer = ReadStringController::get(12, &menuArea);
-#endif
     if (nameBuffer.length() == 0) {
         // the user didn't enter a name
         menuArea.disableCursor();
@@ -748,23 +699,7 @@ void IntroController::initiateNewGame() {
     drawBeasties();
 
     SexType sex;
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-#ifdef ZU4_WEB
-    std::string answer = webReadPrompt("choice", "Your Avatar", "Choose your character",
-        webVendorOptions("mf", {"Male", "Female"}, false, true));
-    int sexChoice = answer.empty() ? '\033' : answer[0];
-#else
-    int sexChoice = gameGetVendorChoice("mf", "Choose your character", false, {"Male", "Female"});
-#endif
-    if (sexChoice != 'm' && sexChoice != 'f') {
-        menuArea.disableCursor();
-        screenEnableCursor();
-        updateScreen();
-        return;
-    }
-#else
     int sexChoice = ReadChoiceController::get("mf");
-#endif
     if (sexChoice == 'm')
         sex = SEX_MALE;
     else
@@ -822,16 +757,7 @@ void IntroController::finishInitiateGame(const std::string &nameBuffer, SexType 
     if (!saveGameFile) { errorMessage = "Unable to write creatures!"; updateScreen(); return; }
     saved = saveGameMonstersWrite(NULL, saveGameFile) != 0;
     if (fclose(saveGameFile) != 0) saved = false;
-#ifdef ZU4_IOS
-    // Publish the empty journal with the new party, never clear the old one first.
-    if (saved) saved = TopicJournal().save(saveDirectory + "topics.txt");
-    // Snapshot publication requires all adventure-owned metadata. A new
-    // character begins with a valid, entirely unrevealed exploration map.
-    if (saved) saved = gameSaveEmptyExplorationMap(saveDirectory);
-#endif
-#ifdef ZU4_MACOS
     if (saved) saved = zu4_desktop_journal_reset(saveDirectory);
-#endif
     if (!saved || !gamePublishSaveDirectory(saveDirectory, false)) {
         errorMessage = "Unable to finish adventure save!"; updateScreen(); return;
     }
@@ -840,11 +766,6 @@ void IntroController::finishInitiateGame(const std::string &nameBuffer, SexType 
     // show the text thats segues into the main game
     showText((std::string)introGypsy[GYP_SEGUE1]);
 
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    gameGetVendorChoice("", introGypsy[GYP_SEGUE1], true, {}, true, false, true);
-    showText((std::string)introGypsy[GYP_SEGUE2]);
-    gameGetVendorChoice("", introGypsy[GYP_SEGUE2], true, {}, true, false, true);
-#else
     ReadChoiceController pauseController("");
     eventHandler->pushController(&pauseController);
     pauseController.waitFor();
@@ -853,7 +774,6 @@ void IntroController::finishInitiateGame(const std::string &nameBuffer, SexType 
 
     eventHandler->pushController(&pauseController);
     pauseController.waitFor();
-#endif
 
     // done: exit intro and let game begin
     questionArea.disableCursor();
@@ -893,15 +813,10 @@ void IntroController::showStory() {
 
         showText((std::string)introText[storyInd]);
 
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        gameGetVendorChoice("", "The story begins — " + std::to_string(storyInd + 1) +
-            "/24\n\n" + introText[storyInd], true, {}, true, false, true);
-#else
         eventHandler->pushController(&pauseController);
         // enable the cursor here to avoid drawing in undesirable locations
         questionArea.enableCursor();
         pauseController.waitFor();
-#endif
     }
 }
 
@@ -934,40 +849,16 @@ void IntroController::startQuestions() {
         questionArea.textAt(0, 3, "\"Consider this:\"");
 
         // Present the lead-up with a touch continuation on iOS.
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        gameGetVendorChoice("", std::string(introGypsy[questionRound == 0 ? GYP_PLACES_FIRST :
-            (questionRound == 6 ? GYP_PLACES_LAST : GYP_PLACES_TWOMORE)]) + "\n" + introGypsy[GYP_UPON_TABLE] +
-            "\n" + introGypsy[questionTree[questionRound * 2] + 4] + " and " +
-            introGypsy[questionTree[questionRound * 2 + 1] + 4] + ". Consider this:",
-            true, {}, true, false, true);
-#else
         eventHandler->pushController(&pauseController);
         pauseController.waitFor();
-#endif
 
         screenEnableCursor();
         // show the question to choose between virtues
         showText(getQuestion(questionTree[questionRound * 2], questionTree[questionRound * 2 + 1]));
 
         // wait for an answer
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        int choice;
-        do {
-#ifdef ZU4_WEB
-            std::string answer = webReadPrompt("choice", "The virtues",
-                getQuestion(questionTree[questionRound * 2], questionTree[questionRound * 2 + 1]),
-                webVendorOptions("ab", {"Choose A", "Choose B"}, false, false));
-            choice = answer.empty() ? '\033' : answer[0];
-#else
-            choice = gameGetVendorChoice("ab", getQuestion(questionTree[questionRound * 2],
-                questionTree[questionRound * 2 + 1]), false, {"Choose A", "Choose B"}, false,
-                false, true);
-#endif
-        } while (choice != 'a' && choice != 'b');
-#else
         eventHandler->pushController(&questionController);
         int choice = questionController.waitFor();
-#endif
 
         // update the question tree
         if (doQuestion(choice == 'a' ? 0 : 1)) {
@@ -1110,26 +1001,6 @@ void IntroController::runMenu(Menu *menu, TextView *view, bool withBeasties) {
  * map, the beasties, etc..
  */
 void IntroController::timerFired() {
-#ifdef ZU4_IOS
-    if (mode == INTRO_MENU && eventHandler->getController() == this && !mobileIntroMenuShowing) {
-        mobileIntroMenuShowing = true;
-        int choice = gameGetVendorChoice("jisra", "Ultima IV\n\nContinue your adventure, begin anew, or sign in to keep your saves available across devices.", false,
-            {"Journey onward", "New game", "Sign in or create account", "Watch introduction", "About"}, false, true);
-        if (choice == 's') {
-            zu4_mobile_account_from_title();
-        } else if (choice == 'a') {
-            gameGetVendorChoice("", "About Ultima IV\n\nThis mobile port uses the open-source zu4 engine. Ultima IV was created by Richard Garriott and Origin Systems.\n\nzu4 is free software under the GNU GPL version 2 or later.", true);
-        } else {
-            keyPressed(choice);
-        }
-        // Journey Onward and a completed New Game mark the intro controller
-        // done. Keep the guard raised until it is destroyed so no second menu
-        // can be presented over the newly initialized world.
-        if (!EventHandler::getControllerDone())
-            mobileIntroMenuShowing = false;
-        return;
-    }
-#endif
     screenCycle();
     screenUpdateCursor();
 

@@ -1,12 +1,4 @@
-#ifdef ZU4_IOS
-#include "zu4_ios_ui.h"
-#endif
-#ifdef ZU4_WEB
-extern "C" void zu4_web_message(const char *text);
-#endif
-#ifdef ZU4_MACOS
 #include "desktop_journal.h"
-#endif
 /*
  * $Id: screen.cpp 3071 2014-07-26 18:01:08Z darren_janeczek $
  */
@@ -221,22 +213,12 @@ void screenMessage(const char *fmt, ...) {
     va_start(args, fmt);
     vsnprintf(buffer, BufferSize, fmt, args);
     va_end(args);
-#if defined(ZU4_IOS) || defined(ZU4_WEB) || defined(ZU4_MACOS)
     // screenMessage can recurse while wrapping its desktop text area.
     static int messageDepth = 0;
     struct MessageScope { int &depth; MessageScope(int &d): depth(d) { ++depth; } ~MessageScope() { --depth; } } scope(messageDepth);
     if (messageDepth == 1) {
-#ifdef ZU4_IOS
-        zu4_ios_message(buffer);
-#endif
-#ifdef ZU4_WEB
-        zu4_web_message(buffer);
-#endif
-#ifdef ZU4_MACOS
         zu4_desktop_log_message(buffer);
-#endif
     }
-#endif
     screenHideCursor();
 
     /* scroll the message area, if necessary */

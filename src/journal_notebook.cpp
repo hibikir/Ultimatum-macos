@@ -103,14 +103,7 @@ bool JournalNotebook::save(const std::string &path) const {
         if (count <= 0) { ok = false; break; }
         offset += (std::size_t)count;
     }
-#ifndef ZU4_WEB
     if (ok) ok = fsync(fd) == 0;
-#else
-    // Emscripten fd_sync unwinds through Asyncify, which cannot be entered
-    // from a journal edit while the engine is already awaiting an event.
-    // Web publishes these MEMFS bytes atomically via SaveStore's
-    // IndexedDB transaction, then mirrors IDBFS asynchronously in JavaScript.
-#endif
     if (close(fd) != 0) ok = false;
     if (ok) ok = rename(temporary.data(), path.c_str()) == 0;
     if (!ok) unlink(temporary.data());

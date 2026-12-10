@@ -470,9 +470,6 @@ void CombatController::placePartyMembers() {
  * Sets the active player for combat, showing which weapon they're weilding, etc.
  */
 bool CombatController::setActivePlayer(int player) {
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    mobileClearTarget();
-#endif
     PartyMember *p = party[player];
 
     if (p && !p->isDisabled()) {
@@ -483,11 +480,6 @@ bool CombatController::setActivePlayer(int player) {
         focus = player;
 
         const weapon_t *w = p->getWeapon();
-#ifdef ZU4_IOS
-        // The native HUD already identifies the active fighter and weapon.
-        if (settings.fastCombatPresentation) screenMessage("\020");
-        else
-#endif
         screenMessage("\n%s with %s\n\020", p->getName().c_str(), w->name);
         c->stats->highlightPlayer(focus);
         return true;
@@ -725,11 +717,7 @@ void CombatController::finishTurn() {
                 focus = 0;
 
                 gameUpdateScreen();
-#ifdef ZU4_IOS
-                EventHandler::sleep(MobileCombat::roundPauseMilliseconds(settings.fastCombatPresentation));
-#else
                 EventHandler::sleep(50); /* give a slight pause in case party members are asleep for awhile */
-#endif
 
                 /* adjust moves */
                 c->party->endTurn();
@@ -790,9 +778,6 @@ void CombatController::finishTurn() {
  * Move a party member during combat and display the appropriate messages
  */
 void CombatController::movePartyMember(MoveEvent &event) {
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    mobileClearTarget();
-#endif
     /* active player left/fled combat */
     if ((event.result & MOVE_EXIT_TO_PARENT) && (c->party->getActivePlayer() == focus)) {
         c->party->setActivePlayer(-1);
@@ -914,20 +899,12 @@ bool CombatController::keyPressed(int key) {
         break;
 
     case 'a':
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        endTurn = attack();
-#else
         attack();
-#endif
         break;
 
     case 'c':
         screenMessage("Cast Spell!\n");
-#ifdef ZU4_IOS
-        endTurn = castSpell(focus);
-#else
         castSpell(focus);
-#endif
         break;
 
     case 'g':
@@ -977,12 +954,7 @@ bool CombatController::keyPressed(int key) {
     case 'u':
         screenMessage("Use which item:\n");
         c->stats->setView(STATS_ITEMS);
-#ifdef ZU4_IOS
-        endTurn = gameUseQuestItem();
-        c->stats->setView(STATS_PARTY_OVERVIEW);
-#else
         itemUse(gameGetInput().c_str());
-#endif
         break;
 
     case 'v':
@@ -1067,49 +1039,20 @@ bool CombatController::keyPressed(int key) {
  * Key handler for choosing an attack direction
  */
 bool CombatController::attack() {
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    PartyMember *attacker = getCurrentPlayer();
-    const weapon_t *weapon = attacker->getWeapon();
-    MobileCombatTarget selected;
-    if (mobileSelectedTarget(&selected)) {
-        int selectedRange = (weapon->flags & WEAP_CHOOSEDISTANCE)
-            ? selected.distance : weapon->range;
-        return performAttack(selected.direction, selectedRange);
-    }
-    // A prepared repeat must never become a blind directional attack if its
-    // enemy or weapon ceased to be valid before the confirmation was handled.
-    if (mobileRepeatWeapon) {
-        mobileClearTarget();
-        screenMessage("Repeat unavailable. Choose a target.\n");
-        return false;
-    }
-#endif
-#ifdef ZU4_IOS
-    Direction dir = gameGetDirection("Attack in which direction?");
-#else
     screenMessage("Dir: ");
 
     ReadDirController dirController;
 
     eventHandler->pushController(&dirController);
     Direction dir = dirController.waitFor();
-#endif
     if (dir == DIR_NONE)
         return false;
- #ifndef ZU4_IOS
     screenMessage("%s\n", getDirectionName(dir));
- #endif
 
-#if !defined(ZU4_IOS) && !defined(ZU4_WEB)
     PartyMember *attacker = getCurrentPlayer();
     const weapon_t *weapon = attacker->getWeapon();
-#endif
     int range = weapon->range;
     if (weapon->flags & WEAP_CHOOSEDISTANCE) {
-#ifdef ZU4_IOS
-        range = gameGetAttackRange(weapon->range);
-        if (!range) return false;
-#else
         screenMessage("Range: ");
         int choice = ReadChoiceController::get("123456789");
         if ((choice - '0') >= 1 && (choice - '0') <= weapon->range) {
@@ -1118,7 +1061,6 @@ bool CombatController::attack() {
         } else {
             return false;
         }
-#endif
     }
 
     return performAttack(dir, range);
@@ -1127,9 +1069,6 @@ bool CombatController::attack() {
 bool CombatController::performAttack(Direction dir, int range) {
     PartyMember *attacker = getCurrentPlayer();
     const weapon_t *weapon = attacker->getWeapon();
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-    mobileLastAttacks[focus].clear();
-#endif
 
     // the attack was already made, even if there is no valid target
     // so play the attack sound
@@ -1149,14 +1088,7 @@ bool CombatController::performAttack(Direction dir, int range) {
 
     int distance = 1;
     for (std::vector<Coords>::iterator i = path.begin(); i != path.end(); i++) {
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-        Creature *candidate = map->creatureAt(*i);
-        uint64_t identity = candidate ? candidate->mobileCombatIdentity.value : 0;
-#endif
         if (attackAt(*i, attacker, MASK_DIR(dir), range, distance)) {
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-            mobileLastAttacks[focus] = {identity, weapon};
-#endif
             foundTarget = true;
             targetDistance = distance;
             targetCoords = *i;
@@ -1190,128 +1122,6 @@ bool CombatController::performAttack(Direction dir, int range) {
     return true;
 }
 
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-std::vector<MobileCombatTarget> CombatController::mobileAttackTargets() {
-    std::vector<MobileCombatTarget> targets;
-    PartyMember *attacker = getCurrentPlayer();
-    if (!attacker || attacker->isDisabled()) return targets;
-    const weapon_t *weapon = attacker->getWeapon();
-    const Direction directions[] = {DIR_NORTH, DIR_EAST, DIR_SOUTH, DIR_WEST};
-    for (Direction direction : directions) {
-        std::vector<Coords> path = gameGetDirectionalActionPath(MASK_DIR(direction), MASK_DIR_ALL,
-            attacker->getCoords(), 1, weapon->range,
-            weapon->flags & WEAP_ATTACKTHROUGHOBJECTS ? NULL : &Tile::canAttackOverTile, false);
-        int distance = 1;
-        for (const Coords &coords : path) {
-            Creature *candidate = map->creatureAt(coords);
-            bool selectableDistance = (weapon->flags & WEAP_CHOOSEDISTANCE) != 0;
-            bool rightFixedDistance = !(weapon->flags & WEAP_ABSOLUTERANGE) ||
-                                      distance == weapon->range;
-            if (candidate && (selectableDistance || rightFixedDistance)) {
-                targets.push_back({coords, direction, distance, candidate});
-                break;
-            }
-            ++distance;
-        }
-    }
-    std::stable_sort(targets.begin(), targets.end(), [](const MobileCombatTarget &a,
-                                                        const MobileCombatTarget &b) {
-        if (a.distance != b.distance) return a.distance < b.distance;
-        if (a.coords.y != b.coords.y) return a.coords.y < b.coords.y;
-        return a.coords.x < b.coords.x;
-    });
-    return targets;
-}
-
-bool CombatController::mobileSelectedTarget(MobileCombatTarget *target) {
-    if (!mobileTargetSelected) return false;
-    PartyMember *attacker = getCurrentPlayer();
-    if (!attacker || (mobileRepeatWeapon && attacker->getWeapon() != mobileRepeatWeapon))
-        return false;
-    std::vector<MobileCombatTarget> targets = mobileAttackTargets();
-    for (const MobileCombatTarget &candidate : targets) {
-        if (zu4_coords_equal(candidate.coords, mobileTargetCoords) &&
-            candidate.creature->mobileCombatIdentity.value == mobileTargetIdentity) {
-            if (target) *target = candidate;
-            return true;
-        }
-    }
-    // Preserve the repeat guard until Attack or Clear handles an invalidated
-    // preparation. HUD queries must not turn it into a directional attack.
-    mobileTargetSelected = false;
-    return false;
-}
-
-bool CombatController::mobileSelectTarget(const Coords &coords) {
-    std::vector<MobileCombatTarget> targets = mobileAttackTargets();
-    for (const MobileCombatTarget &candidate : targets) {
-        if (!zu4_coords_equal(candidate.coords, coords)) continue;
-        if (mobileTargetSelected && zu4_coords_equal(mobileTargetCoords, coords)) {
-            mobileClearTarget();
-            return true;
-        }
-        mobileTargetCoords = coords;
-        mobileTargetIdentity = candidate.creature->mobileCombatIdentity.value;
-        mobileRepeatWeapon = nullptr;
-        mobileTargetSelected = true;
-        return true;
-    }
-    return false;
-}
-
-bool CombatController::mobileCycleTarget(int step) {
-    std::vector<MobileCombatTarget> targets = mobileAttackTargets();
-    if (targets.empty()) {
-        mobileClearTarget();
-        return false;
-    }
-    int current = -1;
-    if (mobileTargetSelected) {
-        for (std::size_t i = 0; i < targets.size(); ++i)
-            if (zu4_coords_equal(targets[i].coords, mobileTargetCoords)) {
-                current = (int)i;
-                break;
-            }
-    }
-    int count = (int)targets.size();
-    int next = current < 0 ? (step < 0 ? count - 1 : 0)
-                           : (current + (step < 0 ? -1 : 1) + count) % count;
-    mobileTargetCoords = targets[next].coords;
-    mobileTargetIdentity = targets[next].creature->mobileCombatIdentity.value;
-    mobileRepeatWeapon = nullptr;
-    mobileTargetSelected = true;
-    return true;
-}
-
-void CombatController::mobileClearTarget() {
-    mobileTargetSelected = false;
-    mobileTargetIdentity = 0;
-    mobileRepeatWeapon = nullptr;
-}
-
-bool CombatController::mobileLastAttackTarget(MobileCombatTarget *target) {
-    PartyMember *attacker = getCurrentPlayer();
-    if (!attacker || attacker->isDisabled() || focus >= AREA_PLAYERS) return false;
-    for (const MobileCombatTarget &candidate : mobileAttackTargets()) {
-        if (mobileLastAttacks[focus].matches(candidate.creature->mobileCombatIdentity.value,
-                                            attacker->getWeapon())) {
-            if (target) *target = candidate;
-            return true;
-        }
-    }
-    return false;
-}
-
-bool CombatController::mobilePrepareLastAttack() {
-    MobileCombatTarget target;
-    if (!mobileLastAttackTarget(&target)) return false;
-    mobileTargetCoords = target.coords;
-    mobileTargetIdentity = target.creature->mobileCombatIdentity.value;
-    mobileRepeatWeapon = getCurrentPlayer()->getWeapon();
-    mobileTargetSelected = true;
-    return true;
-}
-#endif
 
 void CombatController::update(Party *party, PartyEvent &event) {
     if (event.type == PartyEvent::PLAYER_KILLED)

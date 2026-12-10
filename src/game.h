@@ -170,9 +170,6 @@ std::string gameBeginSaveDirectory();
 bool gamePublishSaveDirectory(const std::string &directory, bool dungeon);
 bool gameSaveExplorationMap(const std::string &directory);
 bool gameSaveEmptyExplorationMap(const std::string &directory);
-#ifdef ZU4_IOS
-void gameDiscoverWorldPlace(const Coords &coords, Map *destination);
-#endif
 std::string gameGetRememberedAnswer(const char *prompt);
 int gameGetMeditationCycles();
 int gameGetAttackRange(int maximum);

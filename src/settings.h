@@ -30,15 +30,9 @@ extern "C" {
 #define DEFAULT_SOUND_VOLUME            10
 #define DEFAULT_VOLUME_FADES            1
 #define DEFAULT_SHORTCUT_COMMANDS       0
-#if defined(ZU4_IOS) || defined(ZU4_WEB)
-#define DEFAULT_BUMP_INTERACTIONS       1
-#define DEFAULT_DIRECT_INTERACTIONS     1
-#define DEFAULT_TAP_TO_WALK             1
-#else
 #define DEFAULT_BUMP_INTERACTIONS       0
 #define DEFAULT_DIRECT_INTERACTIONS     0
 #define DEFAULT_TAP_TO_WALK             0
-#endif
 #define DEFAULT_KEY_DELAY               300
 #define DEFAULT_KEY_INTERVAL            30
 #define DEFAULT_FILTER_MOVE_MESSAGES    0

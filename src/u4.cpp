@@ -26,29 +26,6 @@
 #include "sound.h"
 #include "u4file.h"
 
-#ifdef ZU4_IOS
-// Pull in SDL so `main` is renamed to SDL_main; libSDL2main provides the real
-// iOS UIApplication entry point that calls it.
-#include <SDL.h>
-#include <unistd.h>
-#include <CoreFoundation/CoreFoundation.h>
-#include "game_data_bootstrap.h"
-// The game data (conf/, graphics/, ultima4/, ...) is bundled read-only in the
-// app; make the bundle's resource directory the working dir so zu4's relative
-// data paths resolve. Saves are written elsewhere (Documents) via settings.c.
-static void zu4_ios_chdir_to_bundle(void) {
-	CFBundleRef bundle = CFBundleGetMainBundle();
-	if (bundle == NULL) { return; }
-	CFURLRef url = CFBundleCopyResourcesDirectoryURL(bundle);
-	if (url == NULL) { return; }
-	char path[1024];
-	if (CFURLGetFileSystemRepresentation(url, true, (UInt8*)path, sizeof(path))) {
-		chdir(path);
-	}
-	CFRelease(url);
-}
-#endif
-#ifdef ZU4_MACOS
 #include <unistd.h>
 #include <CoreFoundation/CoreFoundation.h>
 static void zu4_macos_chdir_if_bundled(void) {
@@ -63,7 +40,6 @@ static void zu4_macos_chdir_if_bundled(void) {
 	}
 	CFRelease(url);
 }
-#endif
 
 bool verbose = false;
 bool quit = false;
@@ -71,13 +47,7 @@ bool useProfile = false;
 std::string profileName = "";
 
 int main(int argc, char *argv[]) {
-#ifdef ZU4_IOS
-	zu4_ios_chdir_to_bundle();
-	if (!zu4_ios_prepare_game_data()) return 1;
-#endif
-#ifdef ZU4_MACOS
 	zu4_macos_chdir_if_bundled();
-#endif
 	if (!u4fopen("AVATAR.EXE")) {
 		zu4_error(ZU4_LOG_ERR, 	"xu4 requires the PC version of Ultima IV to be present.\n");
 	}
@@ -193,15 +163,6 @@ int main(int argc, char *argv[]) {
 
     }
 
-#ifdef ZU4_WEB
-    /* The browser shell scales the native frame itself. Keeping SDL at 1x
-       reduces main-thread rendering work, which also gives Web Audio more
-       reliable callback time on mobile Safari. Web defaults are deliberately
-       gentler than the desktop engine's maximum-volume defaults. */
-    settings.scale = 1;
-    if (settings.musicVol > 3) settings.musicVol = 3;
-    if (settings.soundVol > 5) settings.soundVol = 5;
-#endif
 
     zu4_srandom();
 
@@ -226,12 +187,6 @@ int main(int argc, char *argv[]) {
 
     intro = new IntroController();
 
-#ifdef ZU4_IOS
-    // Direct launch must not bypass checkpoint recovery. If recovery is
-    // declined or there is no playable party, show the normal start menu.
-    if (skipIntro && (!gamePrepareJourney() ||
-        !SaveValidation::party(gameSaveDirectory() + "party.sav"))) skipIntro = 0;
-#endif
     if (!skipIntro)
     {
         /* do the intro */
@@ -241,12 +196,6 @@ int main(int argc, char *argv[]) {
         intro->preloadMap();
         ++pb;
 
-#ifdef ZU4_IOS
-        // The final progress update is drawn after IntroController::init().
-        // Recompose the mobile title menu once loading is truly complete so
-        // the progress bar cannot remain over its legacy background.
-        intro->updateScreen();
-#endif
 
         eventHandler->pushController(intro);
         eventHandler->run();
@@ -262,26 +211,6 @@ int main(int argc, char *argv[]) {
     game->init();
 
     eventHandler->pushController(game);
-#ifdef ZU4_IOS_AUDIO_RUNTIME_TESTS
-    extern void zu4_run_audio_runtime_tests();
-    zu4_run_audio_runtime_tests();
-#endif
-#ifdef ZU4_IOS_COMBAT_RUNTIME_TESTS
-    extern void zu4_run_combat_runtime_tests();
-    zu4_run_combat_runtime_tests();
-#endif
-#ifdef ZU4_IOS_JOURNAL_RUNTIME_TESTS
-    extern void zu4_run_journal_runtime_tests();
-    zu4_run_journal_runtime_tests();
-#endif
-#ifdef ZU4_IOS_CLOUD_RUNTIME_TESTS
-    extern void zu4_run_cloud_runtime_tests();
-    zu4_run_cloud_runtime_tests();
-#endif
-#ifdef ZU4_IOS_ADVENTURE_RUNTIME_TESTS
-    extern void zu4_run_adventure_runtime_tests();
-    zu4_run_adventure_runtime_tests();
-#endif
     eventHandler->run();
     eventHandler->popController();
 

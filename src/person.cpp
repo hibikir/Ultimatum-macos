@@ -11,12 +11,7 @@
 #include "conversation.h"
 #include "error.h"
 #include "game.h"   // Included for ReadPlayerController
-#ifdef ZU4_WEB
-#include "web_prompt.h"
-#endif
-#ifdef ZU4_MACOS
 #include "desktop_journal.h"
-#endif
 #include "music.h"
 #include "names.h"
 #include "player.h"
@@ -65,51 +60,9 @@ static std::vector<std::string> split(const std::string &s, const std::string &s
  * Splits a piece of response text into screen-sized chunks.
  */
 std::list<std::string> replySplit(const std::string &text) {
-#if defined(ZU4_IOS) || defined(ZU4_MACOS)
     // Native conversation panels scroll and size text for the device. Keep
     // utterances intact instead of imposing the DOS text window's page size.
     return std::list<std::string>{text};
-#else
-    std::string str = text;
-    int pos, real_lines;
-    std::list<std::string> reply;
-
-    /* skip over any initial newlines */
-    if ((pos = str.find("\n\n")) == 0)
-        str = str.substr(pos+1);
-
-    unsigned int num_chars = chars_needed(str.c_str(), TEXT_AREA_W, TEXT_AREA_H, &real_lines);
-
-    /* we only have one chunk, no need to split it up */
-    unsigned int len = str.length();
-    if (num_chars == len)
-        reply.push_back(str);
-    else {
-        std::string pre = str.substr(0, num_chars);
-
-        /* add the first chunk to the list */
-        reply.push_back(pre);
-        /* skip over any initial newlines */
-        if ((pos = str.find("\n\n")) == 0)
-            str = str.substr(pos+1);
-
-        while (num_chars != str.length()) {
-            /* go to the rest of the text */
-            str = str.substr(num_chars);
-            /* skip over any initial newlines */
-            if ((pos = str.find("\n\n")) == 0)
-                str = str.substr(pos+1);
-
-            /* find the next chunk and add it */
-            num_chars = chars_needed(str.c_str(), TEXT_AREA_W, TEXT_AREA_H, &real_lines);
-            pre = str.substr(0, num_chars);
-
-            reply.push_back(pre);
-        }
-    }
-
-    return reply;
-#endif
 }
 
 Person::Person(MapTile tile) : Creature(tile) {
@@ -182,9 +135,7 @@ std::list<std::string> Person::getConversationText(Conversation *cnv, const char
                 script->unload();
             script->load("vendorScript.xml", ids[npcType - NPC_VENDOR_WEAPONS], "vendor", c->location->map->getName());
             script->clearDisplayedText();
-#ifdef ZU4_MACOS
             zu4_desktop_conv_begin(this, ids[npcType - NPC_VENDOR_WEAPONS]);
-#endif
             script->run("intro");
 
             while (script->getState() != Script::STATE_DONE) {
@@ -231,19 +182,6 @@ std::list<std::string> Person::getConversationText(Conversation *cnv, const char
                     } break;
 
                     case Script::INPUT_PLAYER: {
-#ifdef ZU4_IOS
-                        int player = gameGetPlayer(true, false, "Choose a companion for this service");
-#elif defined(ZU4_WEB)
-                        std::vector<WebPromptOption> companions;
-                        for (int i = 0; i < c->party->size(); ++i) {
-                            PartyMember *member = c->party->member(i);
-                            companions.push_back({std::to_string(i + 1), member->getName() + " — " +
-                                std::to_string(member->getHp()) + "/" + std::to_string(member->getMaxHp()) + " HP"});
-                        }
-                        companions.push_back({"\033", "Cancel"});
-                        std::string answer = webReadPrompt("player", "Choose a companion", script->getDisplayedText(), companions);
-                        int player = answer.empty() ? -1 : atoi(answer.c_str()) - 1;
-#elif defined(ZU4_MACOS)
                         std::vector<std::pair<std::string, std::string>> companions;
                         for (int i = 0; i < c->party->size(); ++i) {
                             PartyMember *member = c->party->member(i);
@@ -259,11 +197,6 @@ std::list<std::string> Person::getConversationText(Conversation *cnv, const char
                         if (player >= 0 && player < c->party->size()) {
                             zu4_desktop_conv_append_turn(true, c->party->member(player)->getName());
                         }
-#else
-                        ReadPlayerController getPlayerCtrl;
-                        eventHandler->pushController(&getPlayerCtrl);
-                        int player = getPlayerCtrl.waitFor();
-#endif
                         if (player != -1) {
                             char buffer[16];
                             snprintf(buffer, sizeof(buffer), "%d", player + 1);
@@ -288,9 +221,7 @@ std::list<std::string> Person::getConversationText(Conversation *cnv, const char
 
         // Preserve the final displayed reply as well as input-step dialogue.
         gameObserveVendorDialogue(script->getDisplayedText());
-#ifdef ZU4_MACOS
         zu4_desktop_conv_end();
-#endif
         // Unload the script
         script->unload();
         cnv->state = Conversation::DONE;

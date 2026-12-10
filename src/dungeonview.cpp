@@ -8,10 +8,6 @@
 #include "tileanim.h"
 #include "u4.h"
 #include "error.h"
-#ifdef ZU4_IOS
-#include "mobile_dungeon_sight.h"
-#include "zu4_ios_ui.h"
-#endif
 
 DungeonView::DungeonView(int x, int y, int columns, int rows) : TileView(x, y, rows, columns)
 , screen3dDungeonViewEnabled(true)
@@ -80,84 +76,7 @@ void DungeonView::display(Context * c, TileView *view)
 
         static MapTile black = c->location->map->tileset->getByName("black")->getId();
         static MapTile avatar = c->location->map->tileset->getByName("avatar")->getId();
-#ifdef ZU4_IOS
-        static MapTile wall = c->location->map->tileset->getByName("brick_wall")->getId();
-#endif
 
-#ifdef ZU4_IOS
-        // The mobile overhead presentation is a fixed, north-up floor plan.
-        // Dungeon floors are 8x8 while the classic viewport is 11x11; drawing
-        // the entire floor once avoids repeating wrapped cells at the edges.
-        int mapWidth = (int)c->location->map->width;
-        int mapHeight = (int)c->location->map->height;
-        int originX = std::max(0, (VIEWPORT_W - mapWidth) / 2);
-        int originY = std::max(0, (VIEWPORT_H - mapHeight) / 2);
-
-        // Augment the overhead view with the party's current cardinal line of
-        // sight and remember every legitimately seen cell. Dungeon corridors
-        // are orthogonal and the maps wrap, so sight crosses a floor seam into
-        // the mechanically adjacent cell at the opposite edge. Each floor cell
-        // is still drawn exactly once in its fixed north-up position.
-        // The blocking cell itself is visible; cells beyond it are not.  Use
-        // the renderer's dungeon graphic classification in addition to tile
-        // opacity because ordinary dungeon doors are intentionally not marked
-        // opaque in the shared base tileset.
-        std::vector<unsigned char> sightBlockers(
-            (std::size_t)mapWidth * mapHeight, 0);
-        for (int sightY = 0; sightY < mapHeight; ++sightY) {
-            for (int sightX = 0; sightX < mapWidth; ++sightX) {
-                Coords probe = {sightX, sightY, c->location->coords.z};
-                bool focus = false;
-                std::vector<MapTile> sightTiles = c->location->tilesAt(probe, focus);
-                DungeonGraphicType graphic = tilesToGraphic(sightTiles);
-                sightBlockers[(std::size_t)sightY * mapWidth + sightX] =
-                    sightTiles.front().getTileType()->isOpaque() ||
-                    graphic == DNGGRAPHIC_WALL || graphic == DNGGRAPHIC_DOOR;
-            }
-        }
-        std::vector<unsigned char> currentVisibility = mobileDungeonCardinalSight(
-            mapWidth, mapHeight, c->location->coords.x, c->location->coords.y,
-            sightBlockers);
-
-        for (y = 0; y < VIEWPORT_H; y++) {
-            for (x = 0; x < VIEWPORT_W; x++) {
-                int mapX = x - originX;
-                int mapY = y - originY;
-                bool inside = mapX >= 0 && mapY >= 0 &&
-                    mapX < mapWidth && mapY < mapHeight;
-                if (c->party->getTorchDuration() <= 0 || !inside) {
-                    view->drawTile(black, false, x, y);
-                    continue;
-                }
-
-                Coords coords = {mapX, mapY, c->location->coords.z};
-                if (zu4_coords_equal(coords, c->location->coords)) {
-                    view->drawTile(avatar, false, x, y);
-                    continue;
-                }
-                bool explored = zu4_mobile_dungeon_cell_revealed(
-                    (int)c->location->map->id, mapX, mapY, coords.z);
-                if (!explored) {
-                    if (!currentVisibility[(std::size_t)mapY * mapWidth + mapX]) {
-                        view->drawTile(black, false, x, y);
-                        continue;
-                    }
-                    // A seen wall or door should remain part of the player's
-                    // mental map after it leaves the live sight ray.
-                    zu4_mobile_dungeon_remember_cell(
-                        (int)c->location->map->id, mapX, mapY, coords.z);
-                }
-
-                bool focus = false;
-                tiles = c->location->tilesAt(coords, focus);
-                Dungeon *dungeon = static_cast<Dungeon *>(c->location->map);
-                if (dungeon->tokenAt(coords) == DUNGEON_SECRET_DOOR)
-                    view->drawTile(wall, false, x, y);
-                else
-                    view->drawTile(tiles, false, x, y);
-            }
-        }
-#else
         for (y = 0; y < VIEWPORT_H; y++) {
             for (x = 0; x < VIEWPORT_W; x++) {
                 int fwd = (VIEWPORT_H / 2) - y;
@@ -173,7 +92,6 @@ void DungeonView::display(Context * c, TileView *view)
 					view->drawTile(tiles, false, x, y);
             }
         }
-#endif
     }
 }
 

@@ -1,12 +1,24 @@
 # Ultimatum U4: Goals and Quality-of-Life Direction
 
 Ultimatum U4 is a **modernization of Ultima IV for the Mac**, built on the xu4
-engine. Its emphasis is **automated journaling**: the game should keep the
-Avatar's notes so the player doesn't have to. The rest of the quality-of-life
-work supports that goal or removes obstacles that stop a new player from
-getting started.
+engine. Its emphasis is **automated journaling**: the game keeps the Avatar's
+notes so the player doesn't have to. Everything else supports that goal or
+removes obstacles that stop a new player from getting started.
 
 This is a mod of a game we don't own. No original game data is shipped.
+
+## Vision
+
+The aim is a game that plays like a modern retro RPG, in the spirit of the
+quality-of-life in the Ocarina of Time remake or Outer Wilds, while still being
+the actual late-80s game underneath. Its rules, world and puzzles don't change.
+
+Ultima IV was designed around out-of-game material: the manual, the maps, the
+cloth map, the notes players kept on paper. Modern games like Tunic and Mina
+the Hollower bring that material inside the game. We do the same, but instead
+of a NES-style pamphlet, the companion material is a **magical workbook**:
+journal and quest-log features you'd expect from a game like Skyrim, presented
+as in-world **feelies** (books, maps and notebooks) rather than menus.
 
 ## Guiding principles
 
@@ -40,21 +52,26 @@ plays. User data lives in `~/.xu4/` (see [macos/README.md](../macos/README.md)).
   different NPCs, including referrals ("ask Cricket") and Y/N follow-up
   answers that upgrade an earlier teaser. Leads show as complete only when the
   player has the answer, and nothing is filled in ahead of discovery.
-- **Study Desk** of companion books: Quest Codex, Gazetteer (per-town
-  dossiers with merchants, wares and prices, and a Town Directory), Britannia
-  Atlas and Moongate Almanac, and the Book of Mystic Wisdom (spellbook,
-  herbarium and mixing). Each shows only what the player has found. Overworld
-  coordinates and the Atlas marker stay hidden until the party owns a Sextant.
 
 Ideas not yet done:
 - Message filters for movement, combat rolls and routine confirmations.
 - Recording signs, books, visions and inscriptions.
 - Unread indicators for newly recorded clues.
 - Plain-text export of the journal.
-- A discoverable Moongate Almanac that fills in as the player learns each gate
-  (Phase 2 of the moongate spec).
 
-### 2. Moongate discovery for new players
+### 2. The Study Desk (feelie-style companion books)
+
+The journal's information is presented through a set of in-world books that
+open from the Study Desk. Each one shows only what the player has found.
+
+- **Quest Codex:** virtues, leads and relics.
+- **Gazetteer:** per-town dossiers with merchants, wares and prices, and a
+  Town Directory. Reagent prices and harvests are annotated automatically.
+- **Britannia Atlas and Moongate Almanac.** Overworld coordinates and the Atlas
+  marker stay hidden until the party owns a Sextant.
+- **Book of Mystic Wisdom:** spellbook, herbarium and reagent mixing.
+
+### 3. Moongate discovery for new players
 
 Vanilla Ultima IV has no NPC who explains moongates or the Trammel/Felucca
 rule. A new character who starts on an island (Fighters in Jhelom, Mages in
@@ -65,10 +82,11 @@ A non-destructive in-memory dialogue overlay (`src/dialogue_patches.cpp`)
 adds moongate hints to existing travelers, mages and astronomers, and the
 Moongates topic is available in the journal. It never changes `.TLK` files.
 
-Details and the full patched cast are in
+Still to do: make the Moongate Almanac fill in as the player learns each gate
+(Phase 2 of the spec). Details and the full patched cast are in
 [MOONGATE_ALMANAC_AND_DIALOGUE_SPEC.md](MOONGATE_ALMANAC_AND_DIALOGUE_SPEC.md).
 
-### 3. Small Mac conveniences
+### 4. Small Mac conveniences
 
 Keyboard shortcuts, a contextual bottom command bar, party and quest status
 panels and direct mouse support on the game canvas, all in the SwiftUI/AppKit
